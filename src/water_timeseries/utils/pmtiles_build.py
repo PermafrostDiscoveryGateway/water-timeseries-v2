@@ -304,27 +304,15 @@ def tiler_engine() -> str:
 
 
 def require_tiler() -> None:
-    """Fail before the slow work if the selected engine cannot run at all.
-
-    The base and overlay builds need both halves of the selected engine: the tiling
-    API and, for the multi-layer join, the binary (the 0.8.0 wheel ships no console
-    script), so this checks both rather than discovering the missing one after a
-    multi-minute read.
-    """
+    """Fail before the slow work if the selected engine cannot run at all."""
     if tiler_engine() == "tippecanoe":
         if not find_tippecanoe():
             raise RuntimeError("tippecanoe is not installed. Install with: brew install tippecanoe")
         return
 
-    from water_timeseries.utils.pmtiles_build_tylertoo import _tylertoo, find_tylertoo_cli
+    from water_timeseries.utils.pmtiles_build_tylertoo import _tylertoo
 
     _tylertoo()
-    if not find_tylertoo_cli():
-        raise RuntimeError(
-            "tylertoo's binary is needed for the multi-layer join (the PyPI wheel has no "
-            "console script at 0.8.0). Set TYLERTOO_CLI to the release binary, or set "
-            "WTS_TILER=tippecanoe."
-        )
 
 
 def _dispatch_engine(dest: str, **kwargs):

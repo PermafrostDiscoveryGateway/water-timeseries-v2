@@ -17,11 +17,12 @@ How the tippecanoe concepts map here:
 * ``tile-join`` -> ``pyramid`` over two pre-tiled archives (per-layer budgets kept)
 * ``tippecanoe-decode`` -> ``tylertoo decode``
 
-Two facts about the released 0.8.0 wheel shaped this module: it exposes the Python
-API only (``overview``, ``export_pmtiles``, ``convert``, ``validate``) with no
-console script, and the multi-layer join exists only as the CLI. Hence
-``find_tylertoo_cli`` and the ``TYLERTOO_CLI`` escape hatch; the tiling itself never
-needs the binary.
+Two facts about the released 0.9.x wheel shaped this module: it ships the console
+script *and* the Python API (``overview``, ``export_pmtiles``, ``pyramid``,
+``decode``, ``stats``, ``validate``), so one ``pip install tylertoo`` covers the
+whole pipeline -- no Rust toolchain, no separate binary, no ``TYLERTOO_CLI``. The
+0.8.0 wheel did not: it had the tiling calls only, which is why the join used to be
+a subprocess.
 
 Inputs are Hilbert-sorted with ``gpio sort hilbert`` (geoparquet-io is already a
 dependency) because tylertoo reads rows in order and warns on unsorted input. The
@@ -72,14 +73,16 @@ from water_timeseries.utils.pmtiles_build import (
 GEOMETRY_COLUMN = "geometry"
 ID_COLUMN = "id_geohash"
 
-# Four times tippecanoe's 500 KB default, for the same measured reason the polygon
-# layer was tuned to it: at 500 KB low zooms lose most of a dense region's lakes.
+# tippecanoe's ``-M / --maximum-tile-bytes`` caps the **compressed** tile; the raw
+# cap beside it is tylertoo's own 2 MiB backstop. Both reproduce the published
+# archives' 2 MB ceiling without the 500 KB default that thinned the low zooms.
+COMPRESSED_TILE_CAP = 2_000_000
 TILE_BYTE_CAP = 2_000_000
 
-# The rate the dense layers were tuned with (tippecanoe's default). tylertoo's own
-# default is 1.65, which keeps more features at middle zooms than the published
-# archives carry.
+# The rate and simplification the dense layers were tuned with (tippecanoe's
+# defaults: ``-r`` 2.5, ``-S 10`` in tile units, which is about factor 2.5 here).
 DENSE_DROP_RATE = 2.5
+DENSE_SIMPLIFY_FACTOR = 2.5
 
 
 def _tylertoo():
@@ -92,15 +95,6 @@ def _tylertoo():
             "(or `uv sync --extra pmtiles`) and retry, or set WTS_TILER=tippecanoe."
         ) from exc
     return tylertoo
-
-
-def find_tylertoo_cli() -> str | None:
-    """Return the tylertoo binary used for the multi-layer join, or None.
-
-    The PyPI wheel ships no console script, so on a wheel-only install this is None
-    and the join needs the release binary (``TYLERTOO_CLI=/path/to/tylertoo``).
-    """
-    return os.environ.get("TYLERTOO_CLI") or shutil.which("tylertoo")
 
 
 def find_gpio() -> str | None:
@@ -251,8 +245,11 @@ def _layer_archive(
     *,
     layer: str,
     zoom: tuple[int, int],
-    byte_cap: int,
+    max_tile_bytes: int,
+    max_compressed_bytes: int,
     drop_rate: float,
+    simplify_factor: float,
+    keep_every_feature: bool,
     work_dir: Path,
     keep_intermediate: bool,
 ) -> Path:
@@ -272,40 +269,46 @@ def _layer_archive(
         max_zoom=zoom[1],
         mode="partitioning",
         drop_rate=drop_rate,
-        streaming=True,
+        simplify_factor=simplify_factor,
+        # Visibility gates drop features smaller than N GSDs. They are what keeps a
+        # dense 4M-lake coverage readable at coarse zooms -- and exactly what must not
+        # run on an overlay that promises every feature at every zoom.
+        polygon_visibility=0.0 if keep_every_feature else 2.0,
+        point_thinning=0.0 if keep_every_feature else None,
     )
     api.export_pmtiles(
         str(overview_path),
         str(output_path),
         layer_name=layer,
-        tile_size_limit=byte_cap,
+        tile_size_limit=max_tile_bytes,
+        max_compressed_tile_size=max_compressed_bytes,
+        # tippecanoe's --drop-densest-as-needed raised one threshold per zoom; `drop`
+        # with zoom scope is the same behaviour (the 0.9 default is `merge`/`smooth`).
+        size_valve="drop",
+        valve_scope="zoom",
+        tile_buffer=5,
+        max_zoom_simplify_factor=simplify_factor,
     )
     if not keep_intermediate:
         overview_path.unlink(missing_ok=True)
     return output_path
 
 
-def _pyramid(bands: Sequence[str], output_path: Path, *, work_dir: Path) -> Path:
+def _pyramid(bands: Sequence[str], output_path: Path) -> Path:
     """Join per-layer archives into one, keeping every layer at the zooms they share.
 
-    This is the ``tile-join -pk`` replacement: each band was tiled with its own budget,
-    so nothing is re-thinned here. The CLI is required because 0.8.0's Python API has
-    no ``pyramid``.
+    This is the ``tile-join -pk`` replacement. Both size caps are passed as 0 -- no
+    limit -- on purpose: each band was already thinned with its own budget, and a cap
+    here would re-thin the joined tile and drop drained lakes that the separate build
+    exists to protect. That is exactly what ``-pk`` bought in the tippecanoe path.
     """
-    cli = find_tylertoo_cli()
-    if not cli:
-        raise RuntimeError(
-            "the multi-layer join needs the tylertoo binary, which the PyPI wheel does not "
-            "ship at 0.8.0. Download it from the release page and set TYLERTOO_CLI, or set "
-            "WTS_TILER=tippecanoe."
-        )
-
-    args: list[str] = [cli, "pyramid", "--work-dir", str(work_dir), "-f"]
-    for band in bands:
-        args.extend(["--band", band])
-    args.append(str(output_path))
-    print("Executing command: " + " ".join(args))
-    subprocess.run(args, check=True)
+    _tylertoo().pyramid(
+        list(bands),
+        str(output_path),
+        tile_size_limit=0,
+        max_compressed_tile_size=0,
+    )
+    print(f"Joined {len(bands)} layer(s) into {output_path}")
     return output_path
 
 
@@ -318,8 +321,10 @@ def build_pmtiles(
     layer_names: tuple[str, str] = ("lakes", "lakes_points"),
     row_filter: Callable[[pd.DataFrame], pd.Series] | None = None,
     keep_every_feature: bool = False,
-    byte_cap: int = TILE_BYTE_CAP,
+    max_tile_bytes: int = TILE_BYTE_CAP,
+    max_compressed_bytes: int = COMPRESSED_TILE_CAP,
     drop_rate: float = DENSE_DROP_RATE,
+    simplify_factor: float = DENSE_SIMPLIFY_FACTOR,
     poly_zoom: tuple[int, int] = DEFAULT_POLY_ZOOM,
     points_zoom: tuple[int, int] = DEFAULT_POINTS_ZOOM,
     id_column: str = ID_COLUMN,
@@ -340,10 +345,13 @@ def build_pmtiles(
         layer_names: ``(polygon_layer, point_layer)``.
         row_filter: Mask over each source row group, so an overlay can be built from a
             subset without materializing the whole table first.
-        keep_every_feature: Disable the size cap and the density budget
-            (tippecanoe's ``--no-tile-size-limit --no-feature-limit -r1``).
-        byte_cap: Per-tile size limit for both layers.
+        keep_every_feature: Disable both size caps, the density budget and the
+            visibility gates (tippecanoe's ``--no-tile-size-limit --no-feature-limit -r1``).
+        max_tile_bytes: Raw-tile cap; the backstop behind the compressed cap.
+        max_compressed_bytes: Compressed-tile cap -- tippecanoe's ``-M``.
         drop_rate: Density-budget decay; ``2.5`` matches the published archives.
+        simplify_factor: RDP tolerance in GSD multiples; ``2.5`` is tippecanoe's
+            ``-S 10`` in tile units.
         poly_zoom: Zoom range for the polygon layer.
         points_zoom: Zoom range for the centroid layer.
         id_column: Column carrying the lake id.
@@ -361,7 +369,7 @@ def build_pmtiles(
     work_dir.mkdir(exist_ok=True)
 
     if keep_every_feature:
-        byte_cap, drop_rate = 0, 1.0
+        max_tile_bytes, max_compressed_bytes, drop_rate = 0, 0, 1.0
 
     print(f"Preparing {len(property_columns)} property column(s) from {parquet_path}...")
     polys = prepare_parquet(
@@ -383,8 +391,11 @@ def build_pmtiles(
         work_dir / f"{layer_names[0]}.pmtiles",
         layer=layer_names[0],
         zoom=poly_zoom,
-        byte_cap=byte_cap,
+        max_tile_bytes=max_tile_bytes,
+        max_compressed_bytes=max_compressed_bytes,
         drop_rate=drop_rate,
+        simplify_factor=simplify_factor,
+        keep_every_feature=keep_every_feature,
         work_dir=work_dir,
         keep_intermediate=keep_intermediate,
     )
@@ -393,8 +404,11 @@ def build_pmtiles(
         work_dir / f"{layer_names[1]}.pmtiles",
         layer=layer_names[1],
         zoom=points_zoom,
-        byte_cap=byte_cap,
+        max_tile_bytes=max_tile_bytes,
+        max_compressed_bytes=max_compressed_bytes,
         drop_rate=drop_rate,
+        simplify_factor=simplify_factor,
+        keep_every_feature=keep_every_feature,
         work_dir=work_dir,
         keep_intermediate=keep_intermediate,
     )
@@ -405,7 +419,6 @@ def build_pmtiles(
             f"{poly_zoom[0]}-{poly_zoom[1]}:{poly_archive}:{layer_names[0]}",
         ],
         output_path,
-        work_dir=work_dir,
     )
 
     size_mb = output_path.stat().st_size / 1e6
@@ -627,8 +640,11 @@ def build_pmtiles_nrt_monthly(
             work_dir / "drained_points.pmtiles",
             layer="drained_points",
             zoom=points_zoom,
-            byte_cap=0,
+            max_tile_bytes=0,
+            max_compressed_bytes=0,
             drop_rate=1.0,
+            simplify_factor=DENSE_SIMPLIFY_FACTOR,
+            keep_every_feature=True,
             work_dir=work_dir,
             keep_intermediate=keep_geojsonl,
         )
@@ -637,8 +653,11 @@ def build_pmtiles_nrt_monthly(
             work_dir / "drained.pmtiles",
             layer="drained",
             zoom=poly_zoom,
-            byte_cap=0,
+            max_tile_bytes=0,
+            max_compressed_bytes=0,
             drop_rate=1.0,
+            simplify_factor=DENSE_SIMPLIFY_FACTOR,
+            keep_every_feature=True,
             work_dir=work_dir,
             keep_intermediate=keep_geojsonl,
         )
@@ -664,8 +683,11 @@ def build_pmtiles_nrt_monthly(
                 work_dir / "scored.pmtiles",
                 layer=NRT_SCORED_LAYER,
                 zoom=poly_zoom,
-                byte_cap=TILE_BYTE_CAP,
+                max_tile_bytes=TILE_BYTE_CAP,
+                max_compressed_bytes=COMPRESSED_TILE_CAP,
                 drop_rate=DENSE_DROP_RATE,
+                simplify_factor=DENSE_SIMPLIFY_FACTOR,
+                keep_every_feature=False,
                 work_dir=work_dir,
                 keep_intermediate=keep_geojsonl,
             )
@@ -674,7 +696,7 @@ def build_pmtiles_nrt_monthly(
         # No caps on the join: each band was already thinned with its own budget, and
         # re-applying one here would drop drained lakes the separate build exists to
         # protect (that is what `-pk` bought in the tippecanoe path).
-        _pyramid(bands, output_path, work_dir=work_dir)
+        _pyramid(bands, output_path)
 
         if not keep_geojsonl:
             shutil.rmtree(work_dir, ignore_errors=True)
@@ -687,7 +709,9 @@ def build_pmtiles_nrt_monthly(
 
 
 __all__ = [
+    "COMPRESSED_TILE_CAP",
     "DENSE_DROP_RATE",
+    "DENSE_SIMPLIFY_FACTOR",
     "GEOMETRY_COLUMN",
     "ID_COLUMN",
     "TILE_BYTE_CAP",
@@ -697,6 +721,5 @@ __all__ = [
     "build_pmtiles_shared_geometry",
     "centroid_parquet",
     "find_gpio",
-    "find_tylertoo_cli",
     "prepare_parquet",
 ]

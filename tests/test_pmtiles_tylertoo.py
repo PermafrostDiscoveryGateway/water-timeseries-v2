@@ -14,13 +14,11 @@ from water_timeseries.utils import pmtiles_build
 from water_timeseries.utils.pmtiles_build import tiler_engine
 from water_timeseries.utils.pmtiles_build_tylertoo import (
     centroid_parquet,
-    find_tylertoo_cli,
     prepare_parquet,
 )
 from water_timeseries.utils.pmtiles_reader import read_pmtiles_metadata
 
 HAS_TYLERTOO = importlib.util.find_spec("tylertoo") is not None
-HAS_CLI = find_tylertoo_cli() is not None
 
 
 def lakes_fixture(tmp_path, count: int = 3):
@@ -111,8 +109,6 @@ def test_centroid_parquet_writes_points_in_lon_lat(tmp_path):
 
 @pytest.mark.skipif(not HAS_TYLERTOO, reason="tylertoo is not installed")
 def test_build_pmtiles_dispatches_to_tylertoo(tmp_path, monkeypatch):
-    if not HAS_CLI:
-        pytest.skip("the multi-layer join needs the tylertoo binary (TYLERTOO_CLI)")
     monkeypatch.delenv("WTS_TILER", raising=False)
     source = lakes_fixture(tmp_path, count=6)
     output = tmp_path / "lakes.pmtiles"
@@ -137,8 +133,6 @@ def test_build_pmtiles_dispatches_to_tylertoo(tmp_path, monkeypatch):
 @pytest.mark.skipif(not HAS_TYLERTOO, reason="tylertoo is not installed")
 def test_nrt_monthly_keeps_three_layers_with_their_own_budgets(tmp_path, monkeypatch):
     """The NRT archive needs drained + drained_points (keep everything) and scored."""
-    if not HAS_CLI:
-        pytest.skip("the multi-layer join needs the tylertoo binary (TYLERTOO_CLI)")
     monkeypatch.delenv("WTS_TILER", raising=False)
 
     geometry = lakes_fixture(tmp_path, count=4)

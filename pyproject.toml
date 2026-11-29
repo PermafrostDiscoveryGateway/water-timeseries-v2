@@ -84,7 +84,7 @@ dependencies = [
 # (cmake >= 3.20 plus scikit_build_core and setuptools_scm < 10), so it is no longer
 # installed by default.
 pmtiles = [
-    "tylertoo==0.8.0",
+    "tylertoo==0.9.2",
 ]
 pmtiles-tippecanoe = [
     "tippecanoe>=2.72.0",
