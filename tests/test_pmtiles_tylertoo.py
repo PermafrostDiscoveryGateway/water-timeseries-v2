@@ -13,8 +13,11 @@ from shapely.geometry import Polygon
 from water_timeseries.utils import pmtiles_build
 from water_timeseries.utils.pmtiles_build import tiler_engine
 from water_timeseries.utils.pmtiles_build_tylertoo import (
+    REQUIRED_TYLERTOO,
+    _tylertoo,
     centroid_parquet,
     prepare_parquet,
+    tiler_version,
 )
 from water_timeseries.utils.pmtiles_reader import read_pmtiles_metadata
 
@@ -59,6 +62,25 @@ def test_tiler_engine_rejects_an_unknown_engine(monkeypatch):
     monkeypatch.setenv("WTS_TILER", "mapnik")
     with pytest.raises(ValueError, match="WTS_TILER"):
         tiler_engine()
+
+
+@pytest.mark.skipif(not HAS_TYLERTOO, reason="tylertoo is not installed")
+def test_installed_tylertoo_meets_the_version_floor():
+    """The joins need pyramid() in the wheel, which arrived in 0.9.2."""
+    assert _tylertoo() is not None
+    assert tiler_version() and REQUIRED_TYLERTOO == "0.9.2"
+
+
+def test_an_old_tylertoo_is_refused_with_the_upgrade_hint(monkeypatch):
+    monkeypatch.setattr("water_timeseries.utils.pmtiles_build_tylertoo.metadata.version", lambda _name: "0.8.0")
+    _tylertoo.cache_clear()
+    tiler_version.cache_clear()
+    try:
+        with pytest.raises(RuntimeError, match="too old"):
+            _tylertoo()
+    finally:
+        _tylertoo.cache_clear()
+        tiler_version.cache_clear()
 
 
 def test_prepare_parquet_keeps_only_requested_columns_and_filtered_rows(tmp_path):
@@ -128,6 +150,39 @@ def test_build_pmtiles_dispatches_to_tylertoo(tmp_path, monkeypatch):
         "lakes_points": (0, pmtiles_build.POINT_POLY_SWITCH_ZOOM + 1),
     }, "both layers must be present, overlapping around the switch zoom"
     assert "strategies" not in metadata, "tippecanoe's metadata is gone; no code may read it"
+
+
+@pytest.mark.skipif(not HAS_TYLERTOO, reason="tylertoo is not installed")
+def test_every_zoom_of_each_band_holds_features(tmp_path, monkeypatch):
+    """Structure is not coverage: catch a band that is empty at some of its zooms.
+
+    Two real regressions this guards: an overview built with ``mode="partitioning"``
+    writes each feature once at its coarsest level, leaving the finer zooms of the band
+    blank; and a point grid of exactly 0 collapses every point into the coarsest level.
+    """
+    pytest.importorskip("pmtiles", reason="per-zoom check needs the pmtiles reader")
+    pytest.importorskip("mapbox_vector_tile", reason="per-zoom check needs an MVT decoder")
+    import collections
+    import gzip
+
+    from mapbox_vector_tile import decode
+    from pmtiles.reader import MmapSource, all_tiles
+
+    monkeypatch.delenv("WTS_TILER", raising=False)
+    source = lakes_fixture(tmp_path, count=6)
+    output = tmp_path / "lakes.pmtiles"
+    pmtiles_build.build_pmtiles(source, output, property_columns=["id_geohash"])
+
+    seen = collections.defaultdict(set)
+    with output.open("rb") as handle:
+        for (zoom, _x, _y), data in all_tiles(MmapSource(handle)):
+            for layer in decode(gzip.decompress(data)):
+                seen[layer].add(zoom)
+
+    poly_zooms = set(range(pmtiles_build.POINT_POLY_SWITCH_ZOOM - 1, pmtiles_build.TILE_MAX_ZOOM + 1))
+    point_zooms = set(range(pmtiles_build.POINT_POLY_SWITCH_ZOOM + 2))
+    assert poly_zooms <= seen["lakes"], f"lakes missing at {sorted(poly_zooms - seen['lakes'])}"
+    assert point_zooms <= seen["lakes_points"], f"lakes_points missing at {sorted(point_zooms - seen['lakes_points'])}"
 
 
 @pytest.mark.skipif(not HAS_TYLERTOO, reason="tylertoo is not installed")

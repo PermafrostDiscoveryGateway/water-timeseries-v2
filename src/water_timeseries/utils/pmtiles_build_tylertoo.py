@@ -40,9 +40,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
+from functools import lru_cache
+from importlib import metadata
 from pathlib import Path
 
 import numpy as np
@@ -85,15 +88,42 @@ DENSE_DROP_RATE = 2.5
 DENSE_SIMPLIFY_FACTOR = 2.5
 
 
+# The first release that ships `pyramid()` in the wheel, which the joins need. A
+# standalone `tylertoo` binary on PATH is not enough: this module imports the package.
+REQUIRED_TYLERTOO = "0.9.2"
+
+
+def _version_tuple(text: str) -> tuple[int, ...]:
+    """``"0.9.2"`` -> ``(0, 9, 2)``; tolerant of ``0.9.2.post1``/``0.9.2rc1``."""
+    return tuple(int(part) for part in re.findall(r"\d+", text)[:3])
+
+
+@lru_cache(maxsize=1)
+def tiler_version() -> str:
+    """Installed tylertoo version, as one string (also printed in the build log)."""
+    return metadata.version("tylertoo")
+
+
+@lru_cache(maxsize=1)
 def _tylertoo():
-    """Import the tylertoo API or fail with the install hint."""
+    """Import the tylertoo API, failing with the install hint and the version floor."""
     try:
         import tylertoo
     except ModuleNotFoundError as exc:  # pragma: no cover - depends on the environment
         raise RuntimeError(
-            "tylertoo is not installed. Install it with `pip install tylertoo` "
-            "(or `uv sync --extra pmtiles`) and retry, or set WTS_TILER=tippecanoe."
+            "the tylertoo Python package is not importable by this interpreter, so the "
+            "layer join cannot run -- a standalone `tylertoo` binary on PATH is not enough. "
+            f"Install the wheel with `pip install 'tylertoo>={REQUIRED_TYLERTOO}'` "
+            "(or `uv sync --extra pmtiles`), or set WTS_TILER=tippecanoe."
         ) from exc
+
+    version = tiler_version()
+    if _version_tuple(version) < _version_tuple(REQUIRED_TYLERTOO):
+        raise RuntimeError(
+            f"tylertoo {version} is too old: this build needs >= {REQUIRED_TYLERTOO} for "
+            "pyramid() and the compressed-tile cap. Upgrade with "
+            f"`pip install -U 'tylertoo>={REQUIRED_TYLERTOO}'`."
+        )
     return tylertoo
 
 
@@ -257,24 +287,26 @@ def _layer_archive(
     output_path = Path(output_path)
     overview_path = work_dir / f"{output_path.stem}.overview.parquet"
 
-    # `partitioning` is legal here because no representation bands are used: the
-    # point/polygon split lives in separate layers, not inside one. It writes the
-    # overview about 2.8x smaller than `duplicating` (measured 10.2 vs 28.4 MB per
-    # 20 k lakes) at the cost of a slower export.
+    # `duplicating` is not an optimisation choice: `partitioning` writes each feature
+    # once, at its coarsest visible level, and leaves the finer zooms of the band empty
+    # (measured on 20k lakes: z7 only, z8-z14 blank). MapLibre fetches the tile for the
+    # zoom it draws, not an ancestor, so each level must be written in full.
     api = _tylertoo()
     api.overview(
         str(source_parquet),
         str(overview_path),
         min_zoom=zoom[0],
         max_zoom=zoom[1],
-        mode="partitioning",
+        mode="duplicating",
         drop_rate=drop_rate,
         simplify_factor=simplify_factor,
         # Visibility gates drop features smaller than N GSDs. They are what keeps a
         # dense 4M-lake coverage readable at coarse zooms -- and exactly what must not
         # run on an overlay that promises every feature at every zoom.
         polygon_visibility=0.0 if keep_every_feature else 2.0,
-        point_thinning=0.0 if keep_every_feature else None,
+        # A point grid of exactly 0 is degenerate (it put all 20k points in the z0 level
+        # and left z1-z9 empty); 0.05 GSD is the practical "no thinning" setting.
+        point_thinning=0.05 if keep_every_feature else None,
     )
     api.export_pmtiles(
         str(overview_path),
@@ -371,7 +403,8 @@ def build_pmtiles(
     if keep_every_feature:
         max_tile_bytes, max_compressed_bytes, drop_rate = 0, 0, 1.0
 
-    print(f"Preparing {len(property_columns)} property column(s) from {parquet_path}...")
+    _tylertoo()  # fail on a missing/too-old package before the multi-minute read
+    print(f"Preparing {len(property_columns)} property column(s) from {parquet_path} (tylertoo {tiler_version()})...")
     polys = prepare_parquet(
         parquet_path,
         work_dir / "lakes.parquet",
@@ -591,7 +624,11 @@ def build_pmtiles_nrt_monthly(
     breaks = breaks.drop_duplicates(subset=[month_column, id_column], keep="last")
 
     wanted_ids = set(breaks[id_column].astype(str))
-    print(f"Collecting geometries for {len(wanted_ids)} lakes from {geometry_parquet}...")
+    _tylertoo()  # fail on a missing/too-old package before the geometry scan
+    print(
+        f"Collecting geometries for {len(wanted_ids)} lakes from {geometry_parquet} "
+        f"(tylertoo {tiler_version()})..."
+    )
     geom_by_id = _collect_geometries(geometry_parquet, wanted_ids, id_column=id_column)
     print(f"Found geometries for {len(geom_by_id)}/{len(wanted_ids)} lakes")
     if not geom_by_id:
@@ -714,6 +751,7 @@ __all__ = [
     "DENSE_SIMPLIFY_FACTOR",
     "GEOMETRY_COLUMN",
     "ID_COLUMN",
+    "REQUIRED_TYLERTOO",
     "TILE_BYTE_CAP",
     "build_pmtiles",
     "build_pmtiles_historical_drained",
@@ -722,4 +760,5 @@ __all__ = [
     "centroid_parquet",
     "find_gpio",
     "prepare_parquet",
+    "tiler_version",
 ]
