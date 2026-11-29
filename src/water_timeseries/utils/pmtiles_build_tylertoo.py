@@ -43,6 +43,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from collections.abc import Callable, Mapping, Sequence
 from functools import lru_cache
 from importlib import metadata
@@ -130,6 +131,21 @@ def _tylertoo():
 def find_gpio() -> str | None:
     """Return the geoparquet-io CLI used to Hilbert-sort the input, or None."""
     return os.environ.get("GPIO_CLI") or shutil.which("gpio")
+
+
+def work_directory(output_path: Path) -> Path:
+    """Directory for the intermediates (pruned parquets, overviews, per-layer archives).
+
+    Defaults to ``<output>.tylertoo`` beside the archive. Set ``WTS_TILER_WORK_DIR`` to
+    keep them on local disk instead: the prepared parquet and its Hilbert-sorted copy
+    are ~1.5x the source table, so on a network mount that is several GB written twice
+    over the wire for nothing.
+    """
+    configured = os.environ.get("WTS_TILER_WORK_DIR")
+    base = Path(configured) if configured else output_path.parent
+    work_dir = base / f"{output_path.stem}.tylertoo"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    return work_dir
 
 
 def _sanitize(table: pa.Table, columns: Sequence[str]) -> pa.Table:
@@ -397,14 +413,14 @@ def build_pmtiles(
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     point_columns = tuple(property_columns if point_property_columns is None else point_property_columns)
-    work_dir = output_path.parent / f"{output_path.stem}.tylertoo"
-    work_dir.mkdir(exist_ok=True)
+    work_dir = work_directory(output_path)
 
     if keep_every_feature:
         max_tile_bytes, max_compressed_bytes, drop_rate = 0, 0, 1.0
 
     _tylertoo()  # fail on a missing/too-old package before the multi-minute read
     print(f"Preparing {len(property_columns)} property column(s) from {parquet_path} (tylertoo {tiler_version()})...")
+    started = time.perf_counter()
     polys = prepare_parquet(
         parquet_path,
         work_dir / "lakes.parquet",
@@ -418,6 +434,7 @@ def build_pmtiles(
         id_column=id_column,
         columns=point_columns,
     )
+    print(f"Prepared and sorted the input in {time.perf_counter() - started:.0f}s ({work_dir})")
 
     poly_archive = _layer_archive(
         polys,
@@ -455,7 +472,10 @@ def build_pmtiles(
     )
 
     size_mb = output_path.stat().st_size / 1e6
-    print(f"Wrote {output_path} ({size_mb:.1f} MB) with tylertoo")
+    print(
+        f"Wrote {output_path} ({size_mb:.1f} MB) with tylertoo in "
+        f"{time.perf_counter() - started:.0f}s of tiling"
+    )
     if not keep_intermediate:
         # The per-layer archives and overviews are inputs to the join, not outputs;
         # leaving them beside the dashboard archive would accumulate hundreds of MB
@@ -646,8 +666,7 @@ def build_pmtiles_nrt_monthly(
             continue
 
         output_path = output_dir / nrt_monthly_tiles_filename(str(month))
-        work_dir = output_dir / f"{output_path.stem}.tylertoo"
-        work_dir.mkdir(exist_ok=True)
+        work_dir = work_directory(output_path)
         run_parquet = run_parquets.get(str(month))
 
         # Drained layers: every feature, at every zoom.
@@ -761,4 +780,5 @@ __all__ = [
     "find_gpio",
     "prepare_parquet",
     "tiler_version",
+    "work_directory",
 ]

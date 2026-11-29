@@ -18,6 +18,7 @@ from water_timeseries.utils.pmtiles_build_tylertoo import (
     centroid_parquet,
     prepare_parquet,
     tiler_version,
+    work_directory,
 )
 from water_timeseries.utils.pmtiles_reader import read_pmtiles_metadata
 
@@ -81,6 +82,18 @@ def test_an_old_tylertoo_is_refused_with_the_upgrade_hint(monkeypatch):
     finally:
         _tylertoo.cache_clear()
         tiler_version.cache_clear()
+
+
+def test_work_directory_follows_the_env_var(tmp_path, monkeypatch):
+    """The intermediates are ~2-3x the source table; on a network mount they belong on local disk."""
+    monkeypatch.setenv("WTS_TILER_WORK_DIR", str(tmp_path / "local"))
+    output = tmp_path / "tiles" / "lakes.pmtiles"
+    output.parent.mkdir()
+    assert work_directory(output) == tmp_path / "local" / "lakes.tylertoo"
+    assert work_directory(output).is_dir()
+
+    monkeypatch.delenv("WTS_TILER_WORK_DIR")
+    assert work_directory(output) == output.parent / "lakes.tylertoo"
 
 
 def test_prepare_parquet_keeps_only_requested_columns_and_filtered_rows(tmp_path):
