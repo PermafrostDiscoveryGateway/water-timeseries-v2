@@ -1751,13 +1751,12 @@ uv<span class="w"> </span>sync
 <p>For installing just the runtime dependencies:</p>
 <div class="highlight"><pre><span></span><code>pip<span class="w"> </span>install<span class="w"> </span>.
 </code></pre></div>
-<p>Building PMTiles needs the <code>tippecanoe</code> binary, which ships as an optional extra (it is not needed
-for downloads, datasets or breakpoints):</p>
+<p>Building PMTiles needs <code>tylertoo</code> (GeoParquet to PMTiles in Rust), which ships as an optional
+extra (it is not needed for downloads, datasets or breakpoints):</p>
 <div class="highlight"><pre><span></span><code>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s2">".[pmtiles]"</span><span class="w">   </span><span class="c1"># or: uv sync --extra pmtiles</span>
 </code></pre></div>
-<p>A system install works just as well (<code>brew install tippecanoe</code>, <code>apt install tippecanoe</code>): the
-build path only looks for <code>tippecanoe</code> on <code>PATH</code>, and the tile commands raise a clear error when
-it is missing.</p>
+<p>That installs a wheel: no compiler and no system package. <code>WTS_TILER=tippecanoe</code> selects the
+previous engine instead, for one release, when the <code>pmtiles-tippecanoe</code> extra is installed.</p>
 <h2 id="quick-example">Quick Example<a class="headerlink" href="#quick-example" title="Permanent link">🔗</a></h2>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">water_timeseries.dataset</span><span class="w"> </span><span class="kn">import</span> <span class="n">DWDataset</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">xarray</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">xr</span>
@@ -2118,7 +2117,7 @@ streamlit<span class="w"> </span>run<span class="w"> </span>src/water_timeseries
 <h3 id="fast-map-rendering-with-pmtiles-millions-of-lakes">Fast map rendering with PMTiles (millions of lakes)<a class="headerlink" href="#fast-map-rendering-with-pmtiles-millions-of-lakes" title="Permanent link">🔗</a></h3>
 <p>For large lake datasets, convert GeoParquet to vector tiles once, then let the dashboard
 load only the tiles visible in the viewport (MapLibre GL + PMTiles).</p>
-<p><strong>Prerequisites:</strong> <a href="https://github.com/felt/tippecanoe">tippecanoe</a> on your PATH (<code>brew install tippecanoe</code>).</p>
+<p><strong>Prerequisites:</strong> <code>tylertoo</code> 0.9.2+ (<code>uv sync --extra pmtiles</code>). It reads GeoParquet directly, so there is no intermediate GeoJSON step.</p>
 <p>The map is served by three archives -- a shared base of every lake polygon, plus a
 drained-lakes overlay per mode. <a href="../tile_generation/">Building Map Tilesets</a> covers
 what each one carries and why; the short version:</p>

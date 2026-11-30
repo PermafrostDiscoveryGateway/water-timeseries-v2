@@ -1052,7 +1052,7 @@ render but do not respond to clicks.</p>
 <td>Shared base archive (<code>data/lake_geometry/lakes.pmtiles</code>)</td>
 <td>The grey lake polygons, in <em>both</em> modes</td>
 <td><code>build-pmtiles</code></td>
-<td>~35 min</td>
+<td>minutes</td>
 </tr>
 <tr>
 <td>Historical drained overlay (<code>lakes_drained.pmtiles</code>)</td>
@@ -1068,7 +1068,7 @@ modes cover the same lakes with the same geometry (verified byte-identical), and
 neither styles the base layer from a baked property.</p>
 <p>The historical mode is otherwise untouched by an NRT month — it reads its own
 <code>precomputed_historical</code> directory and its own drained overlay.</p>
-<p>How each of those tilesets is actually built — inputs, layers, tippecanoe profiles, and
+<p>How each of those tilesets is actually built — inputs, layers, tiling budgets, and
 why there are three archives rather than one — is in
 <a href="../tile_generation/">Building Map Tilesets</a>. This page is the monthly routine; that one
 is the reference behind it.</p>
@@ -1173,7 +1173,7 @@ instead if you are working outside a config:</p>
 <p><strong>Always pass <code>--months</code>.</strong> Without it every month in the breaks table is rebuilt —
 drained layers are ~10 s each (~7 minutes across a 41-month table), but every month
 that also has a full run under <code>nrt_run_dir</code> adds 8-12 minutes of its own. Needs
-<code>tippecanoe</code> (<code>brew install tippecanoe</code>).</p>
+<code>tylertoo</code> (<code>uv sync --extra pmtiles</code>).</p>
 <h3 id="what-the-archive-holds-and-why-nrt-run-dir">What the archive holds, and why <code>--nrt-run-dir</code><a class="headerlink" href="#what-the-archive-holds-and-why-nrt-run-dir" title="Permanent link">🔗</a></h3>
 <p>Two layers, because two sets of lakes have two different kinds of value:</p>
 <table>
@@ -1211,12 +1211,12 @@ ignored), because only a full run predicts per lake: the breaks table has the dr
 lakes and nothing else. A month with no run there gets the <code>drained</code> layers alone and
 works exactly as before, and the dashboard reads which layers a month actually has off
 the archive (<code>pmtiles_has_layer</code>), so nothing has to be configured per month.</p>
-<p>The two layers cannot come out of one tippecanoe run: its density and tile-size flags
-are per invocation, not per <code>-L</code> layer, and these two need opposite ones (a dropped
-drained lake is a lake missing from the map; 1.8M scored lakes have to be dropped to
-fit). So they are tiled separately and merged with <code>tile-join -pk</code> — <code>-pk</code> matters,
-since tile-join otherwise re-applies its own 500 KB cap and would drop from the
-drained layer that the split build exists to protect.</p>
+<p>The two layers need opposite budgets (a dropped drained lake is a lake missing from
+the map; 1.8M scored lakes have to be dropped to fit), and a tiler's density flags
+are per invocation. So each layer is tiled separately and the archives are joined
+with <code>tylertoo pyramid</code> run with <strong>no size caps of its own</strong> — that is what keeps
+the drained layer complete, the same guarantee <code>tile-join -pk</code> gave the tippecanoe
+path.</p>
 <p>Measured at <code>--poly-max-zoom 12</code>, both months that have a full run:</p>
 <table>
 <thead>
@@ -1245,9 +1245,9 @@ drained layer that the split build exists to protect.</p>
 </tr>
 </tbody>
 </table>
-<p>Most of that is the scored layer: it streams a ~3 GB intermediate GeoJSONL through
-tippecanoe. The drained-only path is still ~40 s, and the drained layer itself is
-33.9 MB at <code>--poly-max-zoom 12</code> against 57.3 MB at 14.</p>
+<p>Most of that is the scored layer, which streams the ~3 GB run parquet through the
+filter and the tiler. The drained-only path is still the cheap one, and the drained
+layer itself is 33.9 MB at <code>--poly-max-zoom 12</code> against 57.3 MB at 14.</p>
 <p><strong>Scored coverage is a property of the run, not of this build</strong> — 45.8% of lakes for
 2026-06 against 75.2% for 2026-07. So the same lake can hover full NRT values on one
 month and only the base archive's historical area columns on another. An unscored lake
@@ -1266,7 +1266,7 @@ that band is a one-line style change; moving it further needs every archive rebu
 <p>Neither is part of a monthly refresh — rebuild them only when the lake geometry or the
 historical breaks change. <a href="../tile_generation/">Building Map Tilesets</a> covers what each
 carries and why; the commands are:</p>
-<div class="highlight"><pre><span></span><code><span class="c1"># The shared base archive both modes render their grey lakes from (~35 min, ~2.6 GB)</span>
+<div class="highlight"><pre><span></span><code><span class="c1"># The shared base archive both modes render their grey lakes from (minutes, ~2.3 GB)</span>
 uv<span class="w"> </span>run<span class="w"> </span>water-timeseries<span class="w"> </span>build-pmtiles<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>data/DW_historicalbp_simple_merged_breaks_with_allgeoms_v4.parquet<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>data/lake_geometry/lakes.pmtiles

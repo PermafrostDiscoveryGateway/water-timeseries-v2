@@ -1841,7 +1841,7 @@ picture, and <code>build-drained-pmtiles</code> / <code>build-nrt-pmtiles</code>
 <tr>
 <td><code>--keep-geojsonl</code></td>
 <td></td>
-<td>Keep intermediate GeoJSONL file after building PMTiles</td>
+<td>Keep the intermediate parquets and overviews after building PMTiles</td>
 <td><code>False</code></td>
 </tr>
 <tr>
@@ -1871,10 +1871,10 @@ uv<span class="w"> </span>run<span class="w"> </span>water-timeseries<span class
 <span class="c1"># Read the paths out of a dashboard config instead</span>
 uv<span class="w"> </span>run<span class="w"> </span>water-timeseries<span class="w"> </span>build-pmtiles<span class="w"> </span>--config-file<span class="w"> </span>configs/dashboard_panarctic.yaml
 
-<span class="c1"># Keep intermediate GeoJSONL file for debugging</span>
+<span class="c1"># Keep the intermediate parquets/overviews for debugging</span>
 uv<span class="w"> </span>run<span class="w"> </span>water-timeseries<span class="w"> </span>build-pmtiles<span class="w"> </span>lakes.parquet<span class="w"> </span>tiles/lakes.pmtiles<span class="w"> </span>--keep-geojsonl
 </code></pre></div>
-<p><strong>Prerequisites:</strong> <a href="https://github.com/felt/tippecanoe">tippecanoe</a> must be installed (<code>brew install tippecanoe</code>).</p>
+<p><strong>Prerequisites:</strong> <code>tylertoo</code> 0.9.2+ (<code>uv sync --extra pmtiles</code>).</p>
 <p>Upload the resulting <code>.pmtiles</code> file to object storage (S3, GCS, etc.) and pass <code>--pmtiles-url</code> to the dashboard, or use <code>--pmtiles-file</code> for local development.</p>
 <h2 id="main-classes">Main Classes<a class="headerlink" href="#main-classes" title="Permanent link">🔗</a></h2>
 <h3 id="datasets">Datasets<a class="headerlink" href="#datasets" title="Permanent link">🔗</a></h3>
