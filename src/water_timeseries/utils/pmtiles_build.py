@@ -215,6 +215,13 @@ NRT_SCORED_TILE_PROPERTIES: tuple[str, ...] = (
 # layers over it.
 NRT_SCORED_LAYER: str = "scored"
 
+# Properties baked onto the centroid layer of a *complete* month archive
+# (``build_pmtiles_nrt_all_lakes``). The id, plus the confidence the dots are
+# coloured by; hover is gated to the switch zoom and above, so nothing else on a
+# centroid is ever read, and every extra byte is a lake the density budget drops
+# from a zoomed-out tile.
+NRT_ALL_LAKES_POINT_PROPERTIES: tuple[str, ...] = ("id_geohash", "drainage_confidence")
+
 # No centroid layer for the scored lakes. Hover is gated to POINT_POLY_SWITCH_ZOOM
 # and above (``build_pmtiles_map``), the layer is invisible, and the grey dots
 # below the switch already come from the base archive, so centroids here would be
@@ -546,6 +553,8 @@ def build_pmtiles(
     tippecanoe_bin: str | None = None,
     keep_geojsonl: bool = False,
     delete_tempdir: bool = True,
+    poly_zoom: tuple[int, int] | None = None,
+    points_zoom: tuple[int, int] | None = None,
 ) -> Path:
     """Convert a lake GeoParquet file to a single ``.pmtiles`` archive.
 
@@ -565,6 +574,12 @@ def build_pmtiles(
         tippecanoe_args: Extra CLI flags (merged with sensible defaults).
         tippecanoe_bin: Path to tippecanoe binary (auto-detected if None).
         keep_geojsonl: If True, keep intermediate GeoJSONL next to output.
+        poly_zoom: Zoom band for the polygon layer; defaults to
+            ``DEFAULT_POLY_ZOOM`` (the switch zoom minus one overlap, up to
+            ``TILE_MAX_ZOOM``). Only the top of the band is worth moving:
+            lowering it is the biggest size lever a tileset has.
+        points_zoom: Zoom band for the centroid layer; defaults to
+            ``DEFAULT_POINTS_ZOOM``.
 
     Returns:
         Path to the created PMTiles file.
@@ -572,6 +587,8 @@ def build_pmtiles(
     parquet_path = Path(parquet_path)
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    poly_zoom = DEFAULT_POLY_ZOOM if poly_zoom is None else poly_zoom
+    points_zoom = DEFAULT_POINTS_ZOOM if points_zoom is None else points_zoom
 
     if tiler_engine() == "tylertoo":
         # tippecanoe args are translated, not forwarded: only the no-limit pair has a
@@ -589,6 +606,8 @@ def build_pmtiles(
             row_filter=row_filter,
             keep_every_feature=keep_every_feature,
             keep_intermediate=keep_geojsonl,
+            poly_zoom=poly_zoom,
+            points_zoom=points_zoom,
         )
 
     # Fail before the (slow) GeoJSON export rather than after it.
@@ -604,6 +623,8 @@ def build_pmtiles(
         property_columns=property_columns,
         point_property_columns=point_property_columns,
         row_filter=row_filter,
+        poly_zoom=poly_zoom,
+        points_zoom=points_zoom,
     )
 
     base_flags = list(tippecanoe_args) if tippecanoe_args else dense_layer_tippecanoe_flags()
@@ -701,8 +722,14 @@ def find_nrt_run_parquets(
 ) -> dict[str, Path]:
     """Map ``YYYY-MM`` to the full NRT run parquet for that month under ``run_dir``.
 
-    Follows the layout the download step writes (see docs/nrt_monthly_update.md):
-    ``DW_NRT_<month>_run<date>/DW_NRT_<month>_run<date>_allGeoms_v*_repartitioned.parquet``.
+    Follows the two layouts the pipeline writes (see docs/nrt_monthly_update.md):
+
+    * ``DW_NRT_<month>_run<date>/DW_NRT_<month>_run<date>_allGeoms_v*_repartitioned.parquet``
+      -- the single-run layout;
+    * ``NRT_5x2_<month>_<date>/NRT_5x2_<month>_<date>_allGeoms_v*.parquet`` -- the
+      pan-arctic tiled runs (no ``DW_`` prefix, no ``run`` in the directory name).
+      Missing this second pattern silently reported "no full run for the month".
+
     The repartitioned copy is preferred because it is what the dashboard reads
     and what row-group streaming here wants; a plain ``_allGeoms_v*.parquet`` is
     accepted as a fallback. ``_subset`` files are skipped -- those are the small
@@ -721,7 +748,7 @@ def find_nrt_run_parquets(
     for child in sorted(run_dir.iterdir() if run_dir.is_dir() else []):
         if not child.is_dir():
             continue
-        match = re.match(r"^DW_NRT_(\d{4}-\d{2})_run", child.name)
+        match = re.match(r"^(?:DW_NRT|NRT_5x2)_(\d{4}-\d{2})", child.name)
         if not match:
             continue
         month = match.group(1)
@@ -999,6 +1026,115 @@ def build_pmtiles_nrt_monthly(
         size_mb = output_path.stat().st_size / 1e6
         print(f"[{month}] wrote {output_path.name} ({size_mb:.1f} MB)")
         outputs[str(month)] = output_path
+
+    return outputs
+
+
+def build_pmtiles_nrt_all_lakes(
+    run_parquet_by_month: Mapping[str, Path | str],
+    output_dir: Path | str,
+    *,
+    months: Sequence[str] | None = None,
+    property_columns: Sequence[str] = NRT_MONTHLY_TILE_PROPERTIES,
+    point_property_columns: Sequence[str] = NRT_ALL_LAKES_POINT_PROPERTIES,
+    layer_names: tuple[str, str] = ("drained", "drained_points"),
+    keep_geojsonl: bool = False,
+    output_path: Path | str | None = None,
+    poly_max_zoom: int = TILE_MAX_ZOOM,
+    **build_kwargs,
+) -> dict[str, Path]:
+    """Bake one **complete** month archive per full NRT run parquet.
+
+    The drained-only path (``build_pmtiles_nrt_monthly``) takes its rows from the
+    breaks table, so a lake that did not drain is in no feature at all and has to
+    fall back to the base archive -- a thinned grey backdrop with no month
+    values. This builder instead reads the month's own all-geoms table, which
+    carries every lake in the table (4,026,306 rows, geometry non-null on every
+    one), and bakes them all:
+
+    * a lake the run scored keeps its month columns (``drainage_confidence`` and
+      the ``water_*`` set), so it is coloured and hovered as that month;
+    * a lake the run did not score has those columns null, MVT drops null
+      properties, and the style renders it through its "no data" branch -- it is
+      still a feature, so it still draws and still resolves to the month.
+
+    One input file, one archive, no geometry join and no breaks table: the
+    dependencies the drained/overlay/scored split exists to manage disappear.
+
+    Layer names stay ``drained`` / ``drained_points`` so the existing style reads
+    the archive unchanged. The cost is size: the archive covers the whole table
+    rather than the month's drained lakes, so budget a few GB per month and keep
+    the intermediates on local disk (``WTS_TILER_WORK_DIR``).
+
+    Args:
+        run_parquet_by_month: ``{month: full NRT run parquet}``, as returned by
+            ``find_nrt_run_parquets``.
+        output_dir: Directory to write ``nrt_<month>_drainage.pmtiles`` into.
+        months: Months to build. Defaults to every month given.
+        property_columns: Columns to bake onto the polygons; missing ones are
+            skipped rather than raising, so a run parquet without
+            ``analysis_month`` still builds.
+        point_property_columns: Columns to bake onto the centroids.
+        layer_names: ``(polygon_layer, point_layer)`` inside the archive.
+        keep_geojsonl: Keep the prepared parquets/overviews next to the output.
+        output_path: Write the archive here instead of
+            ``<output_dir>/nrt_<month>_drainage.pmtiles``. Only valid with a
+            single selected month -- one file cannot hold two months.
+        poly_max_zoom: Highest zoom to bake polygon geometry at; the centroid
+            band is derived from it by ``point_poly_zoom_ranges``, the same way
+            ``build_pmtiles_nrt_monthly`` splits its two layers.
+        **build_kwargs: Forwarded to :func:`build_pmtiles` (zoom bands, tile
+            caps, ``drop_rate``, ...).
+
+    Returns:
+        ``{month: pmtiles_path}`` for the months actually built.
+
+    Raises:
+        FileNotFoundError: A month's run parquet does not exist.
+        ValueError: No month was selected.
+    """
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    wanted = set(months) if months else None
+    selected = {
+        str(month): Path(path)
+        for month, path in run_parquet_by_month.items()
+        if wanted is None or str(month) in wanted
+    }
+    if not selected:
+        raise ValueError("no NRT run parquet selected for --all-lakes")
+
+    missing = [str(p) for p in selected.values() if not p.exists()]
+    if missing:
+        raise FileNotFoundError(f"NRT run parquet(s) not found: {', '.join(missing)}")
+
+    if output_path is not None:
+        if len(selected) != 1:
+            raise ValueError("output_path needs exactly one month -- one archive cannot hold several")
+        output_path = Path(output_path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    poly_zoom, points_zoom = point_poly_zoom_ranges(max_zoom=poly_max_zoom)
+
+    outputs: dict[str, Path] = {}
+    for month in sorted(selected):
+        run_parquet = selected[month]
+        target = output_path if output_path is not None else output_dir / nrt_monthly_tiles_filename(month)
+        print(f"[{month}] baking every lake from {run_parquet.name} -> {target.name}")
+        build_pmtiles(
+            run_parquet,
+            target,
+            property_columns=property_columns,
+            point_property_columns=point_property_columns,
+            layer_names=layer_names,
+            keep_geojsonl=keep_geojsonl,
+            poly_zoom=poly_zoom,
+            points_zoom=points_zoom,
+            **build_kwargs,
+        )
+        outputs[month] = target
+        print(f"[{month}] wrote {target.name} ({target.stat().st_size / 1e6:.1f} MB)")
 
     return outputs
 
