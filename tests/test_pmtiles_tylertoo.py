@@ -163,6 +163,22 @@ def test_build_pmtiles_dispatches_to_tylertoo(tmp_path, monkeypatch):
         "lakes_points": (0, pmtiles_build.POINT_POLY_SWITCH_ZOOM + 1),
     }, "both layers must be present, overlapping around the switch zoom"
     assert "strategies" not in metadata, "tippecanoe's metadata is gone; no code may read it"
+    assert pmtiles_build.archive_bakes_low_zoom_centroids(metadata) is True, (
+        "the dashboard must still hand off from dots to polygons: a tylertoo archive "
+        "declares the points layer's real zoom band, which is the answer when strategies is absent"
+    )
+
+
+def test_centroid_handoff_is_read_from_declared_zoom_ranges_without_strategies():
+    """tylertoo archives carry no strategies; their vector_layers band is the answer."""
+    bands = {"vector_layers": [{"id": "lakes", "minzoom": 7, "maxzoom": 14}]}
+    assert pmtiles_build.archive_bakes_low_zoom_centroids(
+        {**bands, "vector_layers": [*bands["vector_layers"], {"id": "lakes_points", "minzoom": 0, "maxzoom": 9}]}
+    )
+    assert not pmtiles_build.archive_bakes_low_zoom_centroids(
+        {**bands, "vector_layers": [*bands["vector_layers"], {"id": "lakes_points", "minzoom": 0, "maxzoom": 4}]}
+    ), "a points band that stops short of the switch zoom cannot back the handoff"
+    assert not pmtiles_build.archive_bakes_low_zoom_centroids(bands)
 
 
 @pytest.mark.skipif(not HAS_TYLERTOO, reason="tylertoo is not installed")

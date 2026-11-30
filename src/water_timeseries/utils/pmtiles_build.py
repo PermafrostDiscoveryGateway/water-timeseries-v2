@@ -267,18 +267,27 @@ def archive_bakes_low_zoom_centroids(
     ``dropped_as_needed``, which is the tile size limit doing its job and still
     leaves a dense stipple.
 
-    Returns False when the metadata cannot answer -- no points layer, or no
-    ``strategies`` (tippecanoe too old to record them). Every archive that
+    Returns False when the metadata cannot answer -- no points layer, or a
+    ``strategies`` log that stops short of the switch zoom. Every archive that
     predates the fix is in that camp, and drawing polygons at every zoom is what
     those archives support.
+
+    **Another engine's archives carry no ``strategies`` at all** (tylertoo writes
+    ``vector_layers`` and ``tilestats``). For those the layer's declared
+    ``maxzoom`` is the answer, and it can be trusted: it is only tippecanoe that
+    misreports per-feature zoom ranges in ``vector_layers``, while an engine that
+    puts each layer in its own zoom band reports that band exactly. Without this
+    branch every tylertoo archive would classify as "no centroids" and the map
+    would stop drawing dots below the switch zoom.
     """
-    layer_ids = {layer.get("id") for layer in metadata.get("vector_layers") or []}
-    if points_layer not in layer_ids:
+    layers = {layer.get("id"): layer for layer in metadata.get("vector_layers") or []}
+    if points_layer not in layers:
         return False
 
     strategies = metadata.get("strategies")
     if not isinstance(strategies, list) or len(strategies) < switch_zoom:
-        return False
+        declared_maxzoom = layers[points_layer].get("maxzoom")
+        return isinstance(declared_maxzoom, int) and declared_maxzoom >= switch_zoom
 
     return not any((strategies[zoom] or {}).get("dropped_by_rate") for zoom in range(switch_zoom))
 
