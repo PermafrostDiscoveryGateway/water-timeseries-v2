@@ -23,7 +23,7 @@ render but do not respond to clicks.
 
 | Artifact | What it drives | Refreshed by | Cost |
 |---|---|---|---|
-| Shared base archive (`data/lake_geometry/lakes.pmtiles`) | The grey lake polygons, in *both* modes | `build-pmtiles` | ~35 min |
+| Shared base archive (`data/lake_geometry/lakes.pmtiles`) | The grey lake polygons, in *both* modes | `build-pmtiles` | minutes |
 | Historical drained overlay (`lakes_drained.pmtiles`) | The colored drained lakes in historical mode | `build-drained-pmtiles` | seconds |
 
 Both modes render their lakes from the *one* shared base archive, so an NRT month no
@@ -34,7 +34,7 @@ neither styles the base layer from a baked property.
 The historical mode is otherwise untouched by an NRT month — it reads its own
 `precomputed_historical` directory and its own drained overlay.
 
-How each of those tilesets is actually built — inputs, layers, tippecanoe profiles, and
+How each of those tilesets is actually built — inputs, layers, tiling budgets, and
 why there are three archives rather than one — is in
 [Building Map Tilesets](tile_generation.md). This page is the monthly routine; that one
 is the reference behind it.
@@ -178,7 +178,7 @@ uv run water-timeseries build-nrt-pmtiles \
 **Always pass `--months`.** Without it every month in the breaks table is rebuilt —
 drained layers are ~10 s each (~7 minutes across a 41-month table), but every month
 that also has a full run under `nrt_run_dir` adds 8-12 minutes of its own. Needs
-`tippecanoe` (`brew install tippecanoe`).
+`tylertoo` (`uv sync --extra pmtiles`).
 
 ### What the archive holds, and why `--nrt-run-dir`
 
@@ -202,12 +202,12 @@ lakes and nothing else. A month with no run there gets the `drained` layers alon
 works exactly as before, and the dashboard reads which layers a month actually has off
 the archive (`pmtiles_has_layer`), so nothing has to be configured per month.
 
-The two layers cannot come out of one tippecanoe run: its density and tile-size flags
-are per invocation, not per `-L` layer, and these two need opposite ones (a dropped
-drained lake is a lake missing from the map; 1.8M scored lakes have to be dropped to
-fit). So they are tiled separately and merged with `tile-join -pk` — `-pk` matters,
-since tile-join otherwise re-applies its own 500 KB cap and would drop from the
-drained layer that the split build exists to protect.
+The two layers need opposite budgets (a dropped drained lake is a lake missing from
+the map; 1.8M scored lakes have to be dropped to fit), and a tiler's density flags
+are per invocation. So each layer is tiled separately and the archives are joined
+with `tylertoo pyramid` run with **no size caps of its own** — that is what keeps
+the drained layer complete, the same guarantee `tile-join -pk` gave the tippecanoe
+path.
 
 Measured at `--poly-max-zoom 12`, both months that have a full run:
 
@@ -216,9 +216,9 @@ Measured at `--poly-max-zoom 12`, both months that have a full run:
 | 2026-06 | `run2025-06-25`, `allGeoms_v3` | 1,842,467 (45.8%) | 820.6 MB | ~8 min |
 | 2026-07 | `run2026-07-31`, `allGeoms_v2` | 3,027,972 (75.2%) | 1339.7 MB | ~12 min |
 
-Most of that is the scored layer: it streams a ~3 GB intermediate GeoJSONL through
-tippecanoe. The drained-only path is still ~40 s, and the drained layer itself is
-33.9 MB at `--poly-max-zoom 12` against 57.3 MB at 14.
+Most of that is the scored layer, which streams the ~3 GB run parquet through the
+filter and the tiler. The drained-only path is still the cheap one, and the drained
+layer itself is 33.9 MB at `--poly-max-zoom 12` against 57.3 MB at 14.
 
 **Scored coverage is a property of the run, not of this build** — 45.8% of lakes for
 2026-06 against 75.2% for 2026-07. So the same lake can hover full NRT values on one
@@ -244,7 +244,7 @@ historical breaks change. [Building Map Tilesets](tile_generation.md) covers wha
 carries and why; the commands are:
 
 ```bash
-# The shared base archive both modes render their grey lakes from (~35 min, ~2.6 GB)
+# The shared base archive both modes render their grey lakes from (minutes, ~2.3 GB)
 uv run water-timeseries build-pmtiles \
     data/DW_historicalbp_simple_merged_breaks_with_allgeoms_v4.parquet \
     data/lake_geometry/lakes.pmtiles

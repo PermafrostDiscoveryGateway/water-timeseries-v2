@@ -33,7 +33,7 @@ Interactive Streamlit dashboard for visualizing lake polygons and time series da
 For millions of lakes, use **PMTiles** vector tiles (MapLibre GL) instead of loading all polygons into Folium:
 
 ```bash
-brew install tippecanoe
+uv sync --extra pmtiles   # tylertoo: GeoParquet -> PMTiles, no system binary
 uv run water-timeseries build-pmtiles lakes.parquet tiles/lakes.pmtiles
 uv run water-timeseries dashboard --vector-file lakes.parquet --pmtiles-file tiles/lakes.pmtiles
 ```
@@ -553,16 +553,15 @@ cd water-timeseries-v2
 pip install -e ".[dev]"
 ```
 
-Building PMTiles needs the `tippecanoe` binary, which ships as an optional extra (it is not needed
-for downloads, datasets or breakpoints):
+Building PMTiles needs `tylertoo` (GeoParquet to PMTiles in Rust), which ships as an optional
+extra (it is not needed for downloads, datasets or breakpoints):
 
 ```bash
 pip install -e ".[pmtiles]"   # or: uv sync --extra pmtiles
 ```
 
-A system install works just as well (`brew install tippecanoe`, `apt install tippecanoe`): the
-build path only looks for `tippecanoe` on `PATH`, and the tile commands raise a clear error when
-it is missing.
+That installs a wheel: no compiler and no system package. `WTS_TILER=tippecanoe` selects the
+previous engine instead, for one release, when the `pmtiles-tippecanoe` extra is installed.
 
 ## Helm deployment
 

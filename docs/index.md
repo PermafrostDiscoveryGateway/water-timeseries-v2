@@ -264,7 +264,7 @@ picture, and `build-drained-pmtiles` / `build-nrt-pmtiles` for the overlays.
 | -------- | ------- | ------------- | -------- |
 | `vector_file` | | Path to input GeoParquet file with lake polygons | Required |
 | `output_file` | | Path to output `.pmtiles` file | Required |
-| `--keep-geojsonl` | | Keep intermediate GeoJSONL file after building PMTiles | `False` |
+| `--keep-geojsonl` | | Keep the intermediate parquets and overviews after building PMTiles | `False` |
 | `--config-file` | | Path to a YAML or JSON configuration file containing default parameters. CLI arguments take priority over config file values | `None` |
 | `--logfile` | | Path to log file | Auto-generated |
 | `--verbose` | `-v` | Verbosity level (`-v` for DEBUG) | `0` |
@@ -278,11 +278,11 @@ uv run water-timeseries build-pmtiles lakes.parquet tiles/lakes.pmtiles
 # Read the paths out of a dashboard config instead
 uv run water-timeseries build-pmtiles --config-file configs/dashboard_panarctic.yaml
 
-# Keep intermediate GeoJSONL file for debugging
+# Keep the intermediate parquets/overviews for debugging
 uv run water-timeseries build-pmtiles lakes.parquet tiles/lakes.pmtiles --keep-geojsonl
 ```
 
-**Prerequisites:** [tippecanoe](https://github.com/felt/tippecanoe) must be installed (`brew install tippecanoe`).
+**Prerequisites:** `tylertoo` 0.9.2+ (`uv sync --extra pmtiles`).
 
 Upload the resulting `.pmtiles` file to object storage (S3, GCS, etc.) and pass `--pmtiles-url` to the dashboard, or use `--pmtiles-file` for local development.
 

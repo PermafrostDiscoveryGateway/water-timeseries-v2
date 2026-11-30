@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -266,18 +267,27 @@ def archive_bakes_low_zoom_centroids(
     ``dropped_as_needed``, which is the tile size limit doing its job and still
     leaves a dense stipple.
 
-    Returns False when the metadata cannot answer -- no points layer, or no
-    ``strategies`` (tippecanoe too old to record them). Every archive that
+    Returns False when the metadata cannot answer -- no points layer, or a
+    ``strategies`` log that stops short of the switch zoom. Every archive that
     predates the fix is in that camp, and drawing polygons at every zoom is what
     those archives support.
+
+    **Another engine's archives carry no ``strategies`` at all** (tylertoo writes
+    ``vector_layers`` and ``tilestats``). For those the layer's declared
+    ``maxzoom`` is the answer, and it can be trusted: it is only tippecanoe that
+    misreports per-feature zoom ranges in ``vector_layers``, while an engine that
+    puts each layer in its own zoom band reports that band exactly. Without this
+    branch every tylertoo archive would classify as "no centroids" and the map
+    would stop drawing dots below the switch zoom.
     """
-    layer_ids = {layer.get("id") for layer in metadata.get("vector_layers") or []}
-    if points_layer not in layer_ids:
+    layers = {layer.get("id"): layer for layer in metadata.get("vector_layers") or []}
+    if points_layer not in layers:
         return False
 
     strategies = metadata.get("strategies")
     if not isinstance(strategies, list) or len(strategies) < switch_zoom:
-        return False
+        declared_maxzoom = layers[points_layer].get("maxzoom")
+        return isinstance(declared_maxzoom, int) and declared_maxzoom >= switch_zoom
 
     return not any((strategies[zoom] or {}).get("dropped_by_rate") for zoom in range(switch_zoom))
 
@@ -285,6 +295,40 @@ def archive_bakes_low_zoom_centroids(
 def find_tippecanoe() -> str | None:
     """Return path to tippecanoe executable, or None if not installed."""
     return shutil.which("tippecanoe")
+
+
+# Which engine the public builders use. tylertoo reads GeoParquet directly and skips
+# the GeoJSONL stage; tippecanoe stays selectable for one release so a build can be
+# rolled back without a code change (Escape hatch: WTS_TILER=tippecanoe).
+TILER_ENGINES = ("tylertoo", "tippecanoe")
+DEFAULT_TILER = "tylertoo"
+
+
+def tiler_engine() -> str:
+    """Return the engine selected by ``WTS_TILER`` (defaults to ``tylertoo``)."""
+    engine = (os.environ.get("WTS_TILER") or DEFAULT_TILER).strip().lower()
+    if engine not in TILER_ENGINES:
+        raise ValueError(f"WTS_TILER must be one of {TILER_ENGINES}, got {engine!r}")
+    return engine
+
+
+def require_tiler() -> None:
+    """Fail before the slow work if the selected engine cannot run at all."""
+    if tiler_engine() == "tippecanoe":
+        if not find_tippecanoe():
+            raise RuntimeError("tippecanoe is not installed. Install with: brew install tippecanoe")
+        return
+
+    from water_timeseries.utils.pmtiles_build_tylertoo import _tylertoo
+
+    _tylertoo()
+
+
+def _dispatch_engine(dest: str, **kwargs):
+    """Call the same builder in ``pmtiles_build_tylertoo`` (lazy, to avoid a cycle)."""
+    from water_timeseries.utils import pmtiles_build_tylertoo
+
+    return getattr(pmtiles_build_tylertoo, dest)(**kwargs)
 
 
 def _sanitize_properties(gdf: gpd.GeoDataFrame, columns: Sequence[str]) -> gpd.GeoDataFrame:
@@ -506,7 +550,8 @@ def build_pmtiles(
     """Convert a lake GeoParquet file to a single ``.pmtiles`` archive.
 
     Requires `tippecanoe <https://github.com/felt/tippecanoe>`_ (v2.17+ for
-    direct PMTiles output). Install via Homebrew: ``brew install tippecanoe``.
+    direct PMTiles output) unless ``WTS_TILER=tylertoo``, which is the default and
+    needs ``pip install tylertoo`` plus the release binary for the layer join.
 
     Args:
         parquet_path: Input GeoParquet.
@@ -527,6 +572,24 @@ def build_pmtiles(
     parquet_path = Path(parquet_path)
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    if tiler_engine() == "tylertoo":
+        # tippecanoe args are translated, not forwarded: only the no-limit pair has a
+        # meaning in the new pipeline, and that is what the overlays ask for.
+        keep_every_feature = tippecanoe_args is not None and any(
+            flag in tippecanoe_args for flag in ("--no-tile-size-limit", "--no-feature-limit", "-r1")
+        )
+        return _dispatch_engine(
+            "build_pmtiles",
+            parquet_path=parquet_path,
+            output_path=output_path,
+            property_columns=property_columns,
+            point_property_columns=point_property_columns,
+            layer_names=layer_names,
+            row_filter=row_filter,
+            keep_every_feature=keep_every_feature,
+            keep_intermediate=keep_geojsonl,
+        )
 
     # Fail before the (slow) GeoJSON export rather than after it.
     tippecanoe_bin = tippecanoe_bin or find_tippecanoe()
@@ -786,6 +849,23 @@ def build_pmtiles_nrt_monthly(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     # Fail before the expensive geometry scan rather than after it.
+    if tiler_engine() == "tylertoo":
+        require_tiler()
+        return _dispatch_engine(
+            "build_pmtiles_nrt_monthly",
+            breaks_parquet=breaks_parquet,
+            geometry_parquet=geometry_parquet,
+            output_dir=output_dir,
+            months=months,
+            property_columns=property_columns,
+            keep_geojsonl=keep_geojsonl,
+            month_column=month_column,
+            id_column=id_column,
+            drain_threshold=drain_threshold,
+            poly_max_zoom=poly_max_zoom,
+            run_parquet_by_month=run_parquet_by_month,
+            scored_property_columns=scored_property_columns,
+        )
     tippecanoe_bin = tippecanoe_bin or find_tippecanoe()
     if not tippecanoe_bin:
         raise RuntimeError("tippecanoe is not installed or not on PATH. Install it with: brew install tippecanoe")
