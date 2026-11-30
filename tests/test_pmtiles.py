@@ -224,6 +224,16 @@ def test_build_pmtiles_nrt_all_lakes_builds_one_archive_per_month(tmp_path, monk
     assert "drainage_confidence" in call["property_columns"]
     assert call["point_property_columns"] == pb.NRT_ALL_LAKES_POINT_PROPERTIES
 
+    # An explicit output path wins over the derived nrt_<month>_drainage name.
+    explicit = tmp_path / "custom" / "one.pmtiles"
+    explicit.parent.mkdir()
+    written = pb.build_pmtiles_nrt_all_lakes({"2026-08": august}, out_dir, output_path=explicit)
+    assert written["2026-08"] == explicit
+    assert calls[-1]["out"] == explicit
+
+    with pytest.raises(ValueError, match="exactly one month"):
+        pb.build_pmtiles_nrt_all_lakes({"2026-06": june, "2026-08": august}, out_dir, output_path=explicit)
+
     with pytest.raises(ValueError, match="no NRT run parquet selected"):
         pb.build_pmtiles_nrt_all_lakes({"2026-08": august}, out_dir, months=["1999-01"])
 
@@ -255,9 +265,23 @@ def test_build_nrt_pmtiles_cli_all_lakes_needs_only_the_run_dir(tmp_path, monkey
 
     assert seen["runs"] == {"2026-08": parquet}
     assert seen["out"] == tmp_path / "tiles"
+    assert seen["output_path"] is None
+
+    # Explicit input + output: one named parquet, one named archive.
+    seen.clear()
+    explicit = tmp_path / "explicit.pmtiles"
+    cli.build_nrt_pmtiles(run_file=parquet, output_file=explicit, all_lakes=True)
+    assert seen["runs"] == {"2026-08": parquet}, "month comes from the file name"
+    assert seen["out"] == explicit.parent
+    assert seen["output_path"] == explicit
 
     with pytest.raises(SystemExit):
         cli.build_nrt_pmtiles(output_dir=tmp_path / "tiles", all_lakes=True)
+
+    with pytest.raises(SystemExit):
+        cli.build_nrt_pmtiles(
+            nrt_run_dir=run_dir, output_file=tmp_path / "x.pmtiles", all_lakes=True
+        ), "output_file with a run dir needs --months"
 
 
 def test_build_nrt_pmtiles_cli_missing_paths_raises(tmp_path):

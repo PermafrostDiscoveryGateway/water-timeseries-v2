@@ -7,6 +7,7 @@ Usage:
     water-timeseries plot-timeseries data.zarr --lake-id b7uefy0bvcrc
 """
 
+import re
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -454,7 +455,9 @@ def build_nrt_pmtiles(
     breaks_file: Path | None = None,
     geometry_file: Path | None = None,
     output_dir: Path | None = None,
+    output_file: Path | None = None,
     nrt_run_dir: Path | None = None,
+    run_file: Path | None = None,
     months: str | None = None,
     all_lakes: bool = False,
     keep_geojsonl: bool | None = None,
@@ -482,11 +485,20 @@ def build_nrt_pmtiles(
     Pass ``--all-lakes`` for a **complete** month instead: every lake in the
     month's full run parquet becomes a feature, the ones the run scored carrying
     their month columns and the rest geometry-only, so nothing has to fall back
-    to the base archive for month values. That path needs only ``--nrt-run-dir``
-    and ``--output-dir`` (no breaks table, no geometry file) and writes the same
-    ``nrt_<month>_drainage.pmtiles`` names with the same ``drained`` /
-    ``drained_points`` layers. Budget a few GB per month: the archive covers the
-    whole lake table, not just the drained lakes.
+    to the base archive for month values. That path needs no breaks table and no
+    geometry file -- either a directory of runs to discover (``--nrt-run-dir``,
+    one archive per month) or a single file named directly (``--run-file``), with
+    ``--output-dir`` (one archive per month, named for the dashboard) or
+    ``--output-file`` (exactly that path, single month only). Layers stay
+    ``drained`` / ``drained_points``, so the style is unchanged. Budget a few GB
+    per month: the archive covers the whole lake table, not just the drained
+    lakes.
+
+    Example -- one month, explicit input and output:
+
+        water-timeseries build-nrt-pmtiles --all-lakes \
+            --run-file data/DW_NRT/NRT_5x2_2026-08_2026-08-26/NRT_5x2_2026-08_2026-08-26_allGeoms_v2.parquet \
+            --output-file data/nrt_tiles_complete/nrt_2026-08_drainage.pmtiles
 
     Args:
         breaks_file: Aggregated NRT breaks table (``nrt_monthly_drain_breaks.parquet``).
@@ -538,7 +550,9 @@ def build_nrt_pmtiles(
         breaks_file=str(breaks_file) if breaks_file else None,
         geometry_file=str(geometry_file) if geometry_file else None,
         output_dir=str(output_dir) if output_dir else None,
+        output_file=str(output_file) if output_file else None,
         nrt_run_dir=str(nrt_run_dir) if nrt_run_dir else None,
+        run_file=str(run_file) if run_file else None,
         months=months,
         all_lakes=all_lakes or None,
         keep_geojsonl=keep_geojsonl,
@@ -548,7 +562,9 @@ def build_nrt_pmtiles(
     breaks_file = Path(config_dict["breaks_file"]) if config_dict.get("breaks_file") else None
     geometry_file = Path(config_dict["geometry_file"]) if config_dict.get("geometry_file") else None
     output_dir = Path(config_dict["output_dir"]) if config_dict.get("output_dir") else None
+    output_file = Path(config_dict["output_file"]) if config_dict.get("output_file") else None
     nrt_run_dir = Path(config_dict["nrt_run_dir"]) if config_dict.get("nrt_run_dir") else None
+    run_file = Path(config_dict["run_file"]) if config_dict.get("run_file") else None
     months = config_dict.get("months")
     if isinstance(months, list):
         months = ",".join(months)
@@ -558,11 +574,17 @@ def build_nrt_pmtiles(
 
     if all_lakes:
         # A complete month comes from the run parquet alone: no breaks table and
-        # no separate geometry source to join.
-        if not nrt_run_dir or not output_dir:
+        # no separate geometry source to join. Input is either one named file or
+        # a directory to discover; output is either one named archive or a dir.
+        if not (run_file or nrt_run_dir) or not (output_file or output_dir):
             logger.error(
-                "--all-lakes needs nrt_run_dir and output_dir "
-                "(via CLI flags, or a --config-file with nrt_run_dir/nrt_pmtiles_dir)."
+                "--all-lakes needs an input (--run-file or --nrt-run-dir) and an "
+                "output (--output-file or --output-dir)."
+            )
+            raise SystemExit(1)
+        if output_file and run_file is None and not months:
+            logger.error(
+                "--output-file with --nrt-run-dir needs --months: one file cannot hold every discovered month."
             )
             raise SystemExit(1)
     elif not breaks_file or not geometry_file or not output_dir:
@@ -576,19 +598,37 @@ def build_nrt_pmtiles(
     month_list = [m.strip() for m in months.split(",") if m.strip()] if months else None
 
     if all_lakes:
-        run_parquets = find_nrt_run_parquets(nrt_run_dir, months=month_list)
-        if not run_parquets:
-            logger.error(f"No full NRT run parquets found under {nrt_run_dir} for months={month_list}.")
-            raise SystemExit(1)
+        if run_file:
+            if not run_file.exists():
+                logger.error(f"Run parquet not found: {run_file}")
+                raise SystemExit(1)
+            month = month_list[0] if month_list else None
+            if month is None:
+                found = re.search(r"(\d{4}-\d{2})", run_file.name)
+                month = found.group(1) if found else None
+            if month is None and output_file is None:
+                logger.error(
+                    "Cannot tell the month of --run-file (no YYYY-MM in the name); "
+                    "pass --months or --output-file."
+                )
+                raise SystemExit(1)
+            run_parquets = {month or "run": run_file}
+        else:
+            run_parquets = find_nrt_run_parquets(nrt_run_dir, months=month_list)
+            if not run_parquets:
+                logger.error(f"No full NRT run parquets found under {nrt_run_dir} for months={month_list}.")
+                raise SystemExit(1)
         logger.info(f"Complete month from full runs: {', '.join(sorted(run_parquets))}")
         outputs = build_pmtiles_nrt_all_lakes(
             run_parquets,
-            output_dir,
+            output_dir if output_dir is not None else output_file.parent,
             months=month_list,
             keep_geojsonl=keep_geojsonl,
             poly_max_zoom=poly_max_zoom,
+            output_path=output_file,
         )
-        print(f"Wrote {len(outputs)} complete monthly tilesets to {output_dir}")
+        for month, path in sorted(outputs.items()):
+            print(f"Wrote complete tileset for {month}: {path}")
         return
 
     # Months with no full run keep the drained layers alone, so say which got

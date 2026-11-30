@@ -1025,6 +1025,7 @@ def build_pmtiles_nrt_all_lakes(
     point_property_columns: Sequence[str] = NRT_ALL_LAKES_POINT_PROPERTIES,
     layer_names: tuple[str, str] = ("drained", "drained_points"),
     keep_geojsonl: bool = False,
+    output_path: Path | str | None = None,
     **build_kwargs,
 ) -> dict[str, Path]:
     """Bake one **complete** month archive per full NRT run parquet.
@@ -1061,6 +1062,9 @@ def build_pmtiles_nrt_all_lakes(
         point_property_columns: Columns to bake onto the centroids.
         layer_names: ``(polygon_layer, point_layer)`` inside the archive.
         keep_geojsonl: Keep the prepared parquets/overviews next to the output.
+        output_path: Write the archive here instead of
+            ``<output_dir>/nrt_<month>_drainage.pmtiles``. Only valid with a
+            single selected month -- one file cannot hold two months.
         **build_kwargs: Forwarded to :func:`build_pmtiles` (zoom bands, tile
             caps, ``drop_rate``, ...).
 
@@ -1087,22 +1091,28 @@ def build_pmtiles_nrt_all_lakes(
     if missing:
         raise FileNotFoundError(f"NRT run parquet(s) not found: {', '.join(missing)}")
 
+    if output_path is not None:
+        if len(selected) != 1:
+            raise ValueError("output_path needs exactly one month -- one archive cannot hold several")
+        output_path = Path(output_path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+
     outputs: dict[str, Path] = {}
     for month in sorted(selected):
         run_parquet = selected[month]
-        output_path = output_dir / nrt_monthly_tiles_filename(month)
-        print(f"[{month}] baking every lake from {run_parquet.name} -> {output_path.name}")
+        target = output_path if output_path is not None else output_dir / nrt_monthly_tiles_filename(month)
+        print(f"[{month}] baking every lake from {run_parquet.name} -> {target.name}")
         build_pmtiles(
             run_parquet,
-            output_path,
+            target,
             property_columns=property_columns,
             point_property_columns=point_property_columns,
             layer_names=layer_names,
             keep_geojsonl=keep_geojsonl,
             **build_kwargs,
         )
-        outputs[month] = output_path
-        print(f"[{month}] wrote {output_path.name} ({output_path.stat().st_size / 1e6:.1f} MB)")
+        outputs[month] = target
+        print(f"[{month}] wrote {target.name} ({target.stat().st_size / 1e6:.1f} MB)")
 
     return outputs
 
