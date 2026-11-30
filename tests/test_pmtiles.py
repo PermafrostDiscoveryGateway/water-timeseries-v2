@@ -223,6 +223,9 @@ def test_build_pmtiles_nrt_all_lakes_builds_one_archive_per_month(tmp_path, monk
     assert call["layer_names"] == ("drained", "drained_points")
     assert "drainage_confidence" in call["property_columns"]
     assert call["point_property_columns"] == pb.NRT_ALL_LAKES_POINT_PROPERTIES
+    # The bands the builder actually understands -- not the CLI's poly_max_zoom.
+    assert call["poly_zoom"][1] == pb.TILE_MAX_ZOOM
+    assert call["points_zoom"] == pb.point_poly_zoom_ranges()[1]
 
     # An explicit output path wins over the derived nrt_<month>_drainage name.
     explicit = tmp_path / "custom" / "one.pmtiles"

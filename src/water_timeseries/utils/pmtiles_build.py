@@ -553,6 +553,8 @@ def build_pmtiles(
     tippecanoe_bin: str | None = None,
     keep_geojsonl: bool = False,
     delete_tempdir: bool = True,
+    poly_zoom: tuple[int, int] | None = None,
+    points_zoom: tuple[int, int] | None = None,
 ) -> Path:
     """Convert a lake GeoParquet file to a single ``.pmtiles`` archive.
 
@@ -572,6 +574,12 @@ def build_pmtiles(
         tippecanoe_args: Extra CLI flags (merged with sensible defaults).
         tippecanoe_bin: Path to tippecanoe binary (auto-detected if None).
         keep_geojsonl: If True, keep intermediate GeoJSONL next to output.
+        poly_zoom: Zoom band for the polygon layer; defaults to
+            ``DEFAULT_POLY_ZOOM`` (the switch zoom minus one overlap, up to
+            ``TILE_MAX_ZOOM``). Only the top of the band is worth moving:
+            lowering it is the biggest size lever a tileset has.
+        points_zoom: Zoom band for the centroid layer; defaults to
+            ``DEFAULT_POINTS_ZOOM``.
 
     Returns:
         Path to the created PMTiles file.
@@ -579,6 +587,8 @@ def build_pmtiles(
     parquet_path = Path(parquet_path)
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    poly_zoom = DEFAULT_POLY_ZOOM if poly_zoom is None else poly_zoom
+    points_zoom = DEFAULT_POINTS_ZOOM if points_zoom is None else points_zoom
 
     if tiler_engine() == "tylertoo":
         # tippecanoe args are translated, not forwarded: only the no-limit pair has a
@@ -596,6 +606,8 @@ def build_pmtiles(
             row_filter=row_filter,
             keep_every_feature=keep_every_feature,
             keep_intermediate=keep_geojsonl,
+            poly_zoom=poly_zoom,
+            points_zoom=points_zoom,
         )
 
     # Fail before the (slow) GeoJSON export rather than after it.
@@ -611,6 +623,8 @@ def build_pmtiles(
         property_columns=property_columns,
         point_property_columns=point_property_columns,
         row_filter=row_filter,
+        poly_zoom=poly_zoom,
+        points_zoom=points_zoom,
     )
 
     base_flags = list(tippecanoe_args) if tippecanoe_args else dense_layer_tippecanoe_flags()
@@ -1026,6 +1040,7 @@ def build_pmtiles_nrt_all_lakes(
     layer_names: tuple[str, str] = ("drained", "drained_points"),
     keep_geojsonl: bool = False,
     output_path: Path | str | None = None,
+    poly_max_zoom: int = TILE_MAX_ZOOM,
     **build_kwargs,
 ) -> dict[str, Path]:
     """Bake one **complete** month archive per full NRT run parquet.
@@ -1065,6 +1080,9 @@ def build_pmtiles_nrt_all_lakes(
         output_path: Write the archive here instead of
             ``<output_dir>/nrt_<month>_drainage.pmtiles``. Only valid with a
             single selected month -- one file cannot hold two months.
+        poly_max_zoom: Highest zoom to bake polygon geometry at; the centroid
+            band is derived from it by ``point_poly_zoom_ranges``, the same way
+            ``build_pmtiles_nrt_monthly`` splits its two layers.
         **build_kwargs: Forwarded to :func:`build_pmtiles` (zoom bands, tile
             caps, ``drop_rate``, ...).
 
@@ -1097,6 +1115,8 @@ def build_pmtiles_nrt_all_lakes(
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
+    poly_zoom, points_zoom = point_poly_zoom_ranges(max_zoom=poly_max_zoom)
+
     outputs: dict[str, Path] = {}
     for month in sorted(selected):
         run_parquet = selected[month]
@@ -1109,6 +1129,8 @@ def build_pmtiles_nrt_all_lakes(
             point_property_columns=point_property_columns,
             layer_names=layer_names,
             keep_geojsonl=keep_geojsonl,
+            poly_zoom=poly_zoom,
+            points_zoom=points_zoom,
             **build_kwargs,
         )
         outputs[month] = target
