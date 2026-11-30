@@ -166,6 +166,100 @@ def test_build_nrt_pmtiles_cli_config_file(tmp_path):
     assert (tmp_path / "tiles_override" / "nrt_2018-07_drainage.pmtiles").exists()
 
 
+def test_find_nrt_run_parquets_reads_both_directory_layouts(tmp_path):
+    """Both layouts the pipeline writes are discovered; `_subset` extracts are skipped."""
+    from water_timeseries.utils.pmtiles_build import find_nrt_run_parquets
+
+    single = tmp_path / "DW_NRT_2026-06_run2025-06-25"
+    single.mkdir()
+    (single / "DW_NRT_2026-06_run2025-06-25_allGeoms_v3.parquet").write_bytes(b"x")
+    (single / "DW_NRT_2026-06_run2025-06-25_allGeoms_v3_subset.parquet").write_bytes(b"x")
+
+    tiled = tmp_path / "NRT_5x2_2026-08_2026-08-26"
+    tiled.mkdir()
+    (tiled / "NRT_5x2_2026-08_2026-08-26_allGeoms_v2.parquet").write_bytes(b"x")
+    (tiled / "NRT_5x2_2026-08_2026-08-26_allGeoms_v2_subset.parquet").write_bytes(b"x")
+
+    found = find_nrt_run_parquets(tmp_path)
+    assert set(found) == {"2026-06", "2026-08"}
+    assert found["2026-06"].name.endswith("_allGeoms_v3.parquet")
+    assert found["2026-08"].name.endswith("_allGeoms_v2.parquet")
+    assert find_nrt_run_parquets(tmp_path, months=["2026-08"]) == {"2026-08": found["2026-08"]}
+
+
+def test_build_pmtiles_nrt_all_lakes_builds_one_archive_per_month(tmp_path, monkeypatch):
+    """Every lake in the run parquet, under the layer names the style already reads."""
+    from water_timeseries.utils import pmtiles_build as pb
+
+    calls: list[dict] = []
+
+    def fake_build(source, out, **kw):
+        """Record the call and leave a file behind, as the real builder does."""
+        calls.append({"source": source, "out": out, **kw})
+        Path(out).write_bytes(b"x")
+        return Path(out)
+
+    monkeypatch.setattr(pb, "build_pmtiles", fake_build)
+
+    june = tmp_path / "DW_NRT_2026-06_run2025-06-25_allGeoms_v3.parquet"
+    august = tmp_path / "NRT_5x2_2026-08_2026-08-26_allGeoms_v2.parquet"
+    june.write_bytes(b"x")
+    august.write_bytes(b"x")
+
+    out_dir = tmp_path / "tiles"
+    outputs = pb.build_pmtiles_nrt_all_lakes(
+        {"2026-06": june, "2026-08": august},
+        out_dir,
+        months=["2026-08"],
+    )
+
+    assert set(outputs) == {"2026-08"}
+    assert outputs["2026-08"] == out_dir / "nrt_2026-08_drainage.pmtiles"
+    assert len(calls) == 1, "only the selected month is baked"
+    call = calls[0]
+    # One input file, no row filter: the archive is complete, not the drained subset.
+    assert call["source"] == august
+    assert "row_filter" not in call
+    assert call["layer_names"] == ("drained", "drained_points")
+    assert "drainage_confidence" in call["property_columns"]
+    assert call["point_property_columns"] == pb.NRT_ALL_LAKES_POINT_PROPERTIES
+
+    with pytest.raises(ValueError, match="no NRT run parquet selected"):
+        pb.build_pmtiles_nrt_all_lakes({"2026-08": august}, out_dir, months=["1999-01"])
+
+    with pytest.raises(FileNotFoundError):
+        pb.build_pmtiles_nrt_all_lakes({"2026-08": tmp_path / "missing.parquet"}, out_dir)
+
+
+def test_build_nrt_pmtiles_cli_all_lakes_needs_only_the_run_dir(tmp_path, monkeypatch):
+    """`all_lakes` drops the breaks/geometry requirement and builds from the run parquets."""
+    from water_timeseries.scripts import cli
+
+    run_dir = tmp_path / "runs"
+    run_dir.mkdir()
+    parquet = run_dir / "NRT_5x2_2026-08_2026-08-26_allGeoms_v2.parquet"
+    parquet.write_bytes(b"x")
+
+    seen: dict = {}
+    monkeypatch.setattr(cli, "require_tiler", lambda: None)
+    monkeypatch.setattr(
+        cli, "find_nrt_run_parquets", lambda location, months=None: {"2026-08": parquet}
+    )
+    monkeypatch.setattr(
+        cli,
+        "build_pmtiles_nrt_all_lakes",
+        lambda runs, out_dir, **kw: seen.update({"runs": runs, "out": out_dir, **kw}) or {},
+    )
+
+    cli.build_nrt_pmtiles(nrt_run_dir=run_dir, output_dir=tmp_path / "tiles", months="2026-08", all_lakes=True)
+
+    assert seen["runs"] == {"2026-08": parquet}
+    assert seen["out"] == tmp_path / "tiles"
+
+    with pytest.raises(SystemExit):
+        cli.build_nrt_pmtiles(output_dir=tmp_path / "tiles", all_lakes=True)
+
+
 def test_build_nrt_pmtiles_cli_missing_paths_raises(tmp_path):
     """No breaks/geometry/output_dir from CLI or config -> a clear error, not a crash."""
     from water_timeseries.scripts.cli import build_nrt_pmtiles
