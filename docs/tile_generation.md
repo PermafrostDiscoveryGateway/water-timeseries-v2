@@ -1,21 +1,21 @@
 # Building Map Tilesets
 
 The dashboard's map does not read the lake parquet in the browser. It reads three
-PMTiles archives, baked ahead of time by `tippecanoe`, and every lake you see is a
+PMTiles archives, baked ahead of time by `tylertoo`, and every lake you see is a
 feature in one of them. This page is the reference for how those archives are made:
 what goes in, which command bakes which one, and how to check the result before it
 goes live. For the monthly routine that calls these commands, see
 [Refreshing the dashboard for a new NRT month](nrt_monthly_update.md).
 
-**Prerequisite:** [tippecanoe](https://github.com/felt/tippecanoe) v2.17+ on your
-PATH (`brew install tippecanoe`). Every build command fails immediately if it is
+**Prerequisite:** `tylertoo` 0.9.2+ (`uv sync --extra pmtiles`), which reads GeoParquet
+directly and needs no system binary. Every build command fails immediately if it is
 missing, before doing any of the slow work.
 
 ## The three archives
 
 | Archive | Holds | Built by | Cost | Rebuild when |
 |---|---|---|---|---|
-| **Shared base** `lakes.pmtiles` | Every lake polygon (~4.03M), flat grey in both modes | `build-pmtiles` | ~35 min, ~2.6 GB | The lake geometry itself changes |
+| **Shared base** `lakes.pmtiles` | Every lake polygon (~4.03M), flat grey in both modes | `build-pmtiles` | minutes, ~2.3 GB | The lake geometry itself changes |
 | **Historical overlay** `lakes_drained.pmtiles` | The ~9,800 lakes with a break date, colored by year | `build-drained-pmtiles` | seconds, ~24 MB | The historical breaks change |
 | **NRT monthly** `nrt_<month>_drainage.pmtiles` | One archive per month: that month's drained lakes, colored by confidence | `build-nrt-pmtiles` | ~40 s per month | Every new NRT month |
 
@@ -35,7 +35,7 @@ whole historical record, and tens of thousands for a busy NRT month. Split into
 their own archives they build with **no size limit and no feature limit** —
 nothing is dropped, at any zoom — and get drawn over the thinned grey base. The
 overlays are also orders of magnitude cheaper to rebuild than the base, which is
-what makes a monthly refresh a 40-second job instead of a 35-minute one.
+what makes a monthly refresh a 40-second job instead of a multi-minute one.
 
 ## Inputs
 
@@ -187,12 +187,10 @@ so retuning it anywhere inside that band is a style change rather than a rebuild
 every archive. Moving it further needs every archive rebuilt, or the map draws
 nothing at the uncovered zooms.
 
-The zoom split is enforced by a per-feature `tippecanoe` property
-(`{"minzoom": …, "maxzoom": …}`) written onto each GeoJSON feature — **not** by
-`minzoom`/`maxzoom` keys in a `-L` layer spec. Those are not part of tippecanoe's
-`-L` JSON schema (only `file`, `layer`, `description`, `format` are) and are
-silently ignored: with only those set, the `drained` polygon layer showed up at z0
-anyway.
+The zoom split is a **zoom band per layer**: `lakes_points` owns z0-9 and `lakes` owns
+z7-14, and `tylertoo pyramid` joins them into one archive. The join runs with no size
+caps of its own, so each layer keeps the thinning budget it was tiled with — that is
+what lets the drained layers keep every feature while the dense layers drop to fit.
 
 ## Verifying an archive
 
@@ -225,17 +223,20 @@ archive_bakes_low_zoom_centroids(read_pmtiles_metadata(path))  # True if the han
 Archives built before the per-feature zoom ranges baked every centroid at every
 zoom, so tippecanoe's 2.5-per-level drop rate thinned 4M of them down to one or two
 dots per tile. Those return `False`, and drawing polygons at every zoom is what
-they support.
+they support. Archives built by this pipeline carry no `strategies` at all, and for
+those the function reads the points layer's declared zoom band instead.
 
 !!! warning "`vector_layers` misreports per-layer zoom"
     The `minzoom`/`maxzoom` in an archive's `vector_layers` metadata does not
     reflect the per-feature zoom ranges. To confirm which layer is actually
     present at a given zoom, decode a tile:
-    `tippecanoe-decode -z<zoom> -x<x> -y<y> archive.pmtiles`.
+    `tylertoo decode archive.pmtiles decoded.parquet` (then filter on `zoom`), or read a
+single tile with the `pmtiles` Python reader.
 
-Keep the intermediate GeoJSONL to inspect what was fed to tippecanoe: every build
-command takes `--keep-geojsonl`, which leaves the `.geojsonl` (and
-`_points.geojsonl`) files next to the output instead of deleting them.
+Keep the intermediates to inspect what was fed to the tiler: every build command
+takes `--keep-geojsonl` (the name predates the engine swap), which leaves the
+prepared parquets and the overview files in `<output>.tylertoo/` instead of deleting
+them. `WTS_TILER_WORK_DIR` puts that directory on local disk.
 
 ## Publishing
 

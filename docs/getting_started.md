@@ -24,16 +24,15 @@ For installing just the runtime dependencies:
 pip install .
 ```
 
-Building PMTiles needs the `tippecanoe` binary, which ships as an optional extra (it is not needed
-for downloads, datasets or breakpoints):
+Building PMTiles needs `tylertoo` (GeoParquet to PMTiles in Rust), which ships as an optional
+extra (it is not needed for downloads, datasets or breakpoints):
 
 ```bash
 pip install -e ".[pmtiles]"   # or: uv sync --extra pmtiles
 ```
 
-A system install works just as well (`brew install tippecanoe`, `apt install tippecanoe`): the
-build path only looks for `tippecanoe` on `PATH`, and the tile commands raise a clear error when
-it is missing.
+That installs a wheel: no compiler and no system package. `WTS_TILER=tippecanoe` selects the
+previous engine instead, for one release, when the `pmtiles-tippecanoe` extra is installed.
 
 ## Quick Example
 
@@ -406,7 +405,7 @@ streamlit run src/water_timeseries/dashboard/app.py
 For large lake datasets, convert GeoParquet to vector tiles once, then let the dashboard
 load only the tiles visible in the viewport (MapLibre GL + PMTiles).
 
-**Prerequisites:** [tippecanoe](https://github.com/felt/tippecanoe) on your PATH (`brew install tippecanoe`).
+**Prerequisites:** `tylertoo` 0.9.2+ (`uv sync --extra pmtiles`). It reads GeoParquet directly, so there is no intermediate GeoJSON step.
 
 The map is served by three archives -- a shared base of every lake polygon, plus a
 drained-lakes overlay per mode. [Building Map Tilesets](tile_generation.md) covers
