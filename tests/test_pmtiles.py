@@ -7,6 +7,7 @@ import geopandas as gpd
 import pandas as pd
 import pytest
 
+from water_timeseries.map_utils import SWITCH_GATE_ZOOM
 from water_timeseries.utils.pmtiles_build import (
     DEFAULT_TILE_PROPERTIES,
     NRT_SCORED_LAYER,
@@ -381,9 +382,9 @@ def _style_layers(html: str, required_layer_id: str) -> dict[str, dict]:
 
 def _assert_single_cover(points: dict, fill: dict, line: dict) -> None:
     """Every zoom must draw a lake exactly one way -- as a dot or as a polygon."""
-    assert points["maxzoom"] == POINT_POLY_SWITCH_ZOOM
-    assert fill["minzoom"] == POINT_POLY_SWITCH_ZOOM
-    assert line["minzoom"] == POINT_POLY_SWITCH_ZOOM
+    assert points["maxzoom"] == SWITCH_GATE_ZOOM
+    assert fill["minzoom"] == SWITCH_GATE_ZOOM
+    assert line["minzoom"] == SWITCH_GATE_ZOOM
 
     # Guards the gap directly rather than trusting the three numbers above to
     # stay in sync with each other.
@@ -413,6 +414,33 @@ def test_base_lake_centroid_polygon_handoff_has_no_gap(viz_configuration_name):
     )
     layers = _style_layers(m.get_root().render(), "lakes-points")
     _assert_single_cover(layers["lakes-points"], layers["lakes-fill"], layers["lakes-line"])
+
+
+@pytest.mark.parametrize(
+    "viz_configuration_name",
+    ["drainage_year", "nrt_drainage", "generic_water"],
+)
+def test_style_gate_translates_back_to_the_documented_switch_zoom(viz_configuration_name):
+    """The style's gate is one zoom below the constant, and must add back up.
+
+    maplibre-gl-leaflet jumps the embedded GL map to ``leafletZoom - 1`` and
+    scales the canvas, so layer ``minzoom``/``maxzoom`` are read one zoom below
+    the zoom the user sees. Written verbatim from ``POINT_POLY_SWITCH_ZOOM`` the
+    handoff drew polygons a zoom late -- dots alone at zoom 8, polygons from 9 --
+    while the tiles had polygons from z7 all along.
+    """
+    from water_timeseries.map_utils import GL_ZOOM_OFFSET, build_pmtiles_map
+
+    m = build_pmtiles_map(
+        "http://localhost:1/lakes.pmtiles",
+        viz_configuration_name=viz_configuration_name,
+        base_has_centroids=True,
+    )
+    layers = _style_layers(m.get_root().render(), "lakes-points")
+
+    assert GL_ZOOM_OFFSET == 1
+    assert layers["lakes-points"]["maxzoom"] + GL_ZOOM_OFFSET == POINT_POLY_SWITCH_ZOOM
+    assert layers["lakes-fill"]["minzoom"] + GL_ZOOM_OFFSET == POINT_POLY_SWITCH_ZOOM
 
 
 @pytest.mark.parametrize(
@@ -871,7 +899,7 @@ def test_hover_gate_starts_where_the_polygons_do():
     gate_min = {int(v) for v in re.findall(r"var minZoom_\w+ = (\d+);", html)}
     gate_max = {int(v) for v in re.findall(r"var maxZoom_\w+ = (\d+);", html)}
 
-    assert gate_min == {POINT_POLY_SWITCH_ZOOM}, f"hover opens at {gate_min}, polygons at {POINT_POLY_SWITCH_ZOOM}"
+    assert gate_min == {SWITCH_GATE_ZOOM}, f"hover opens at {gate_min}, polygons at {SWITCH_GATE_ZOOM}"
     assert gate_max == {TILE_MAX_ZOOM + 1}, f"hover stops at {gate_max}, map ceiling is {TILE_MAX_ZOOM + 1}"
 
 
@@ -1328,7 +1356,7 @@ def test_scored_layer_is_a_hover_target_a_user_never_sees():
     assert layers["lakes-fill"]["paint"]["fill-opacity"] > 0
     # Gated with the polygons: below the switch zoom the base archive's
     # centroids are what is drawn, and hover is off there anyway.
-    assert scored["minzoom"] == POINT_POLY_SWITCH_ZOOM
+    assert scored["minzoom"] == SWITCH_GATE_ZOOM
     # Polygons only -- a centroid layer here would be ~1.8M features per month
     # that nothing ever reads.
     assert "nrt-scored-points" not in layers
