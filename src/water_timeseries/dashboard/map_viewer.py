@@ -367,8 +367,10 @@ class MapViewer:
         logger.info("PMTiles map view rendered")
 
         pmtiles_source = self.pmtiles_url or (str(self.pmtiles_file) if self.pmtiles_file else None)
-        if not pmtiles_source:
-            st.error("No pmtiles_file or pmtiles_url provided.")
+        # A month tileset is looked up first and, when one resolves, it is the
+        # whole map (see build_pmtiles_map), so a base archive is optional then.
+        if not pmtiles_source and not self.nrt_monthly_tiles_url:
+            st.error("No pmtiles_file or pmtiles_url provided, and no monthly tileset found.")
             logger.error("No PMTiles source provided")
             return None
 
@@ -376,14 +378,14 @@ class MapViewer:
             logger.info(f"Using PMTiles file: {self.pmtiles_file}")
             # st.caption(f"Tiles: `{self.pmtiles_file}`")
 
-        pmtiles_url = resolve_pmtiles_url(pmtiles_source)
+        pmtiles_url = resolve_pmtiles_url(pmtiles_source) if pmtiles_source else None
         logger.info(f"PMTiles url: {pmtiles_url}")
 
         # Whether this archive holds centroids below the switch zoom decides
         # whether the style hands off to them there or keeps drawing polygons;
         # read it off the archive so a rebuild needs no config change.
-        base_has_centroids = pmtiles_has_low_zoom_centroids(pmtiles_source)
-        if not base_has_centroids:
+        base_has_centroids = pmtiles_has_low_zoom_centroids(pmtiles_source) if pmtiles_source else False
+        if pmtiles_source and not base_has_centroids:
             logger.info(
                 "PMTiles archive bakes no usable centroids below the switch zoom; "
                 "drawing base lake polygons at every zoom instead"
@@ -1343,7 +1345,10 @@ def create_app(
             "⚠️ Offline mode: Data downloads, timelapse generation, and recent satellite data views are disabled."
         )
 
-    use_pmtiles = bool(pmtiles_file or pmtiles_url)
+    # A monthly tileset is a PMTiles archive too, and in NRT mode it can be the
+    # only one (see MapViewer._render_pmtiles): the backend has to switch on it
+    # or the month data would be drawn through the folium path.
+    use_pmtiles = bool(pmtiles_file or pmtiles_url or nrt_pmtiles_dir)
     map_backend = "pmtiles" if use_pmtiles else "folium"
 
     # Performance settings for large datasets (defined programmatically, UI removed)

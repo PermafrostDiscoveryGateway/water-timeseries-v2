@@ -490,7 +490,7 @@ class PMTilesMapLibreFeatureState(branca.element.MacroElement):
 
 
 def build_pmtiles_map(
-    pmtiles_url: str,
+    pmtiles_url: str | None = None,
     center: tuple[float, float] = (70.0, -140.0),
     zoom_start: int = 4,
     source_layer: str = "lakes",
@@ -517,6 +517,14 @@ def build_pmtiles_map(
     base_has_centroids: bool = True,
 ) -> folium.Map:
     """Return a Folium map with a PMTiles vector layer for lake polygons.
+
+    ``pmtiles_url`` is the base archive the grey lakes come from. It may be
+    ``None`` only together with ``nrt_monthly_tiles_url``: a month's tileset is
+    looked up first and, when one exists, it *is* the map -- its ``drained`` /
+    ``drained_points`` layers are the only thing drawn, and the base archive is
+    neither added as a source nor drawn underneath. That is what makes a
+    complete month archive self-sufficient (see
+    ``build_pmtiles_nrt_all_lakes``).
 
     When ``nrt_confidence_by_id`` is given (``nrt_drainage`` viz only), the
     lakes are colored by that per-month mapping of ``id_geohash`` to drainage
@@ -996,6 +1004,12 @@ def build_pmtiles_map(
         for layer in base_layers:
             layer["layout"] = {"visibility": "none"}
 
+    # A month tileset is looked up first, and when there is one it is the whole
+    # map: the month archive is built from the run parquet and carries every
+    # lake, so drawing the base archive underneath would double every stable
+    # lake and resurrect the historical columns the month is meant to replace.
+    month_only = bool(nrt_monthly_tiles_url) and not use_drained_tiles
+
     sources: dict[str, dict] = {}
     if use_drained_tiles:
         sources["drained_pmtiles"] = {
@@ -1003,16 +1017,25 @@ def build_pmtiles_map(
             "url": "pmtiles://" + str(historical_drained_tiles_url),
             "promoteId": "id_geohash",
         }
-    sources |= {
-        "lakes_pmtiles": {
+    if month_only:
+        # The selection highlight reads the month's own geometry instead of the
+        # base archive's, so a selected lake still gets its outline.
+        for layer in selected_overlay_layers:
+            layer["source"] = "nrt_pmtiles"
+            layer["source-layer"] = "drained"
+            layer.pop("minzoom", None)
+        layers = []
+    else:
+        if pmtiles_url is None:
+            raise ValueError("build_pmtiles_map needs pmtiles_url unless nrt_monthly_tiles_url is set")
+        sources["lakes_pmtiles"] = {
             "type": "vector",
             "url": "pmtiles://" + pmtiles_url,
             # Stable per-feature identity for setFeatureState, consistent
             # across zoom levels/tiles.
             "promoteId": "id_geohash",
         }
-    }
-    layers = [*stable_layers, *base_layers, *drained_overlay_layers]
+        layers = [*stable_layers, *base_layers, *drained_overlay_layers]
 
     if nrt_monthly_tiles_url:
         drained_fill, drained_opacity, drained_line, drained_width, drained_line_opacity = (
