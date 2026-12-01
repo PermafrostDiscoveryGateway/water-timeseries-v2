@@ -206,6 +206,44 @@ def test_available_modes_accepts_hosted_tiles(tmp_path, monkeypatch):
     assert [mode.key for mode in available_modes()] == ["drainage_year", "nrt_drainage"]
 
 
+def test_available_modes_accepts_a_monthly_tileset_without_a_base(tmp_path, monkeypatch):
+    """An NRT mode whose month tilesets exist needs no base archive.
+
+    The month's archive is the whole map in that mode (see ``build_pmtiles_map``),
+    so requiring ``pmtiles_file`` dropped the mode from the switcher -- and since
+    ``available_modes`` returns nothing with fewer than two usable modes, the
+    picker disappeared and the other mode became unreachable.
+    """
+    historical, nrt_paths = _two_configs(tmp_path)
+    del nrt_paths  # the NRT mode below has no pmtiles_file at all
+
+    month_dir = tmp_path / "nrt_tiles"
+    month_dir.mkdir()
+    (month_dir / "nrt_2026-08_drainage.pmtiles").write_bytes(b"")
+
+    nrt = _write_config(
+        tmp_path / "nrt_month_only.yaml",
+        vector_file=str(tmp_path / "data" / "nrt.parquet"),
+        nrt_pmtiles_dir=str(month_dir),
+        viz_configuration="nrt_drainage",
+    )
+    monkeypatch.setenv(MODES_ENV, f"drainage_year={historical},nrt_drainage={nrt}")
+
+    assert [mode.key for mode in available_modes()] == ["drainage_year", "nrt_drainage"]
+
+    # An empty month directory does not count: the mode would paint nothing.
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    nrt_empty = _write_config(
+        tmp_path / "nrt_empty.yaml",
+        vector_file=str(tmp_path / "data" / "nrt.parquet"),
+        nrt_pmtiles_dir=str(empty),
+        viz_configuration="nrt_drainage",
+    )
+    monkeypatch.setenv(MODES_ENV, f"drainage_year={historical},nrt_drainage={nrt_empty}")
+    assert available_modes() == []
+
+
 def test_shipped_config_defines_both_modes():
     """The shipped config carries both modes users switch between."""
     config = modes_mod.load_config(modes_mod._resolve(modes_mod._DEFAULT_CONFIG), modes_mod.logger)
