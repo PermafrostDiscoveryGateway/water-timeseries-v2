@@ -159,7 +159,11 @@ def _sanitize(table: pa.Table, columns: Sequence[str]) -> pa.Table:
     for col in keep:
         index = out.column_names.index(col)
         field_type = out.schema.field(col).type
-        if pa.types.is_timestamp(field_type) or pa.types.is_date(field_type):
+        if pa.types.is_timestamp(field_type):
+            # A date, not a timestamp: `pc.cast(..., string)` renders
+            # "2025-08-01 00:00:00.000000", which is what the hover showed.
+            out = out.set_column(index, col, pc.strftime(out.column(col), format="%Y-%m-%d"))
+        elif pa.types.is_date(field_type):
             out = out.set_column(index, col, pc.cast(out.column(col), pa.string()))
         elif pa.types.is_floating(field_type):
             out = out.set_column(index, col, pc.round(pc.cast(out.column(col), pa.float64()), ndigits=2))
