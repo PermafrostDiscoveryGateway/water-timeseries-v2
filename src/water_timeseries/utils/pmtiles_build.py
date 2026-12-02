@@ -555,6 +555,9 @@ def build_pmtiles(
     delete_tempdir: bool = True,
     poly_zoom: tuple[int, int] | None = None,
     points_zoom: tuple[int, int] | None = None,
+    class_from: str | None = None,
+    class_column: str = "change_class",
+    class_ranks: Mapping[str, int] | None = None,
 ) -> Path:
     """Convert a lake GeoParquet file to a single ``.pmtiles`` archive.
 
@@ -580,6 +583,14 @@ def build_pmtiles(
             lowering it is the biggest size lever a tileset has.
         points_zoom: Zoom band for the centroid layer; defaults to
             ``DEFAULT_POINTS_ZOOM``.
+        class_from: Column whose non-null values mark the features that must
+            survive thinning -- ``date_break_year`` for the historical archive.
+            The centroid layer gets a ``class_column`` written from it, and the
+            per-level feature budget keeps those dots ahead of the rest, so a
+            change stays visible when a tile is zoomed out. Tylertoo only.
+        class_column: Name of that derived column (default ``change_class``).
+        class_ranks: Priority per class, higher wins. Defaults to
+            ``{"drained": 1, "stable": 0}``.
 
     Returns:
         Path to the created PMTiles file.
@@ -608,7 +619,13 @@ def build_pmtiles(
             keep_intermediate=keep_geojsonl,
             poly_zoom=poly_zoom,
             points_zoom=points_zoom,
+            class_from=class_from,
+            class_column=class_column,
+            class_ranks=class_ranks,
         )
+
+    if class_from:
+        raise ValueError("class_from needs the tylertoo engine: tippecanoe has no rank column")
 
     # Fail before the (slow) GeoJSON export rather than after it.
     tippecanoe_bin = tippecanoe_bin or find_tippecanoe()
