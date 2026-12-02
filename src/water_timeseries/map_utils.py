@@ -57,6 +57,26 @@ BASE_POINT_STROKE_WIDTH = ["interpolate", ["linear"], ["zoom"], 0, 0.4, POINT_PO
 DRAINED_POINT_RADIUS = ["interpolate", ["linear"], ["zoom"], 0, 1.5, POINT_POLY_SWITCH_ZOOM - 1, 4]
 DRAINED_POINT_STROKE_WIDTH = ["interpolate", ["linear"], ["zoom"], 0, 0.5, POINT_POLY_SWITCH_ZOOM - 1, 1.2]
 
+# maplibre-gl-leaflet drives the embedded MapLibre map one zoom below the Leaflet
+# map it sits in -- `this._glMap.jumpTo({zoom: this._map.getZoom() - 1})` in
+# leaflet-maplibre-gl.js (0.0.22, the version the dashboard renders with) -- and
+# scales the canvas to compensate, so the view looks right. Style layer
+# `minzoom`/`maxzoom` and the tooltip's gate are evaluated against that GL zoom,
+# not the one Leaflet shows, so a gate written as "the zoom the user sees" has to
+# be one lower here. Otherwise the dot->polygon handoff lands a zoom late: nothing
+# draws polygons until the user reaches zoom 9 while the constant claims 8, and
+# every zoom up to 8 looks like "dots only".
+GL_ZOOM_OFFSET = 1
+
+
+def style_zoom(zoom: int) -> int:
+    """Translate a user-visible (Leaflet) zoom into the zoom a style gate sees."""
+    return max(0, zoom - GL_ZOOM_OFFSET)
+
+
+# The centroid/polygon switch as the style's gates must state it (see GL_ZOOM_OFFSET).
+SWITCH_GATE_ZOOM = style_zoom(POINT_POLY_SWITCH_ZOOM)
+
 # Every centroid dot is ringed in the same near-black, the same trick the
 # selection highlight uses: the dot's own colour carries it on Dark Matter, and
 # the ring is what separates it from the mid-tone clutter of the satellite and
@@ -620,7 +640,7 @@ def build_pmtiles_map(
         tooltip = PMTilesMapLibreTooltipWithRounding(
             column_aliases=aliases,
             filter_layers=["lakes-fill", "lakes-stable-fill"],
-            min_zoom=POINT_POLY_SWITCH_ZOOM,
+            min_zoom=SWITCH_GATE_ZOOM,
             max_zoom=max_zoom,
         )
         fill_color, fill_opacity, line_color, line_width, line_opacity = get_style_pmtiles_drainage_year()
@@ -683,7 +703,7 @@ def build_pmtiles_map(
                 column_aliases=aliases,
                 filter_layers=hover_layers,
                 suppressed_properties={"lakes-fill": ["date", "drainage_confidence"]},
-                min_zoom=POINT_POLY_SWITCH_ZOOM,
+                min_zoom=SWITCH_GATE_ZOOM,
                 max_zoom=max_zoom,
             )
             # The month's drained lakes come from their own tileset (added
@@ -693,7 +713,7 @@ def build_pmtiles_map(
             tooltip = PMTilesMapLibreTooltipWithRounding(
                 column_aliases=aliases,
                 filter_layers=["lakes-fill"],
-                min_zoom=POINT_POLY_SWITCH_ZOOM,
+                min_zoom=SWITCH_GATE_ZOOM,
                 max_zoom=max_zoom,
                 property_overrides=nrt_tooltip_overrides,
             )
@@ -721,7 +741,7 @@ def build_pmtiles_map(
         # a drained lake hovers the same table whichever one answers.
         tooltip = PMTilesMapLibreTooltipWithRounding(
             filter_layers=["lakes-fill-drained", "lakes-fill"] if drained_ids else ["lakes-fill"],
-            min_zoom=POINT_POLY_SWITCH_ZOOM,
+            min_zoom=SWITCH_GATE_ZOOM,
             max_zoom=max_zoom,
         )
         fill_color, fill_opacity, line_color, line_width, line_opacity = get_style_pmtiles_generic_water()
@@ -751,7 +771,7 @@ def build_pmtiles_map(
     # gating the polygons here would leave those zooms blank, so they stay
     # ungated and cover the whole range on their own, as they did before the
     # handoff existed. Every base-source polygon layer takes the same gate.
-    poly_gate = {"minzoom": POINT_POLY_SWITCH_ZOOM} if base_has_centroids else {}
+    poly_gate = {"minzoom": SWITCH_GATE_ZOOM} if base_has_centroids else {}
 
     # Where the coloured layers read their drained lakes from. Their own tileset
     # when there is one -- every feature in it is drained, so it needs no filter
@@ -766,7 +786,7 @@ def build_pmtiles_map(
         lake_filter: dict = {}
         # That tileset only exists as built by the current builder, so its
         # centroids are always there to hand off to (unlike base_has_centroids).
-        drained_poly_gate = {"minzoom": POINT_POLY_SWITCH_ZOOM}
+        drained_poly_gate = {"minzoom": SWITCH_GATE_ZOOM}
         drained_has_centroids = True
     else:
         drained_source = "lakes_pmtiles"
@@ -821,8 +841,8 @@ def build_pmtiles_map(
 
     # Centroids below the switch zoom, where the base tileset has no polygons
     # and a lake polygon would be sub-pixel anyway. maxzoom is exclusive and the
-    # polygon layers' minzoom is inclusive, so the shared POINT_POLY_SWITCH_ZOOM
-    # hands off in one step with no zoom drawn twice or left blank. Listed first
+    # polygon layers' minzoom is inclusive, so the shared SWITCH_GATE_ZOOM hands
+    # off in one step with no zoom drawn twice or left blank. Listed first
     # so any overlay stays on top of it. Only reaches the style when the archive
     # can back it (see poly_gate above); an unbacked circle layer would draw the
     # handful of dots that survived a rate-dropped build and nothing else.
@@ -836,7 +856,7 @@ def build_pmtiles_map(
         "source": drained_source,
         "source-layer": drained_point_layer,
         "type": "circle",
-        "maxzoom": POINT_POLY_SWITCH_ZOOM,
+        "maxzoom": SWITCH_GATE_ZOOM,
         **lake_filter,
         "paint": {
             "circle-color": fill_color,
@@ -936,7 +956,7 @@ def build_pmtiles_map(
                     "source": "lakes_pmtiles",
                     "source-layer": "lakes_points",
                     "type": "circle",
-                    "maxzoom": POINT_POLY_SWITCH_ZOOM,
+                    "maxzoom": SWITCH_GATE_ZOOM,
                     "filter": STABLE_LAKE_FILTER,
                     "paint": {
                         "circle-color": stable_fill,
@@ -1031,7 +1051,7 @@ def build_pmtiles_map(
         # makes it the way to hide one. Verified on maplibre 2.2.1, the version
         # PMTilesMapLibreLayerSynced loads.
         #
-        # No centroid layer to match: hover is gated to POINT_POLY_SWITCH_ZOOM
+        # No centroid layer to match: hover is gated to SWITCH_GATE_ZOOM
         # and above, where the base archive's centroids have already handed off
         # to polygons, so nothing would ever read it (see NRT_SCORED_LAYER).
         nrt_scored_layers: list[dict] = []
@@ -1042,7 +1062,7 @@ def build_pmtiles_map(
                     "source": "nrt_pmtiles",
                     "source-layer": NRT_SCORED_LAYER,
                     "type": "fill",
-                    "minzoom": POINT_POLY_SWITCH_ZOOM,
+                    "minzoom": SWITCH_GATE_ZOOM,
                     # The grey the base lakes are painted, not the confidence
                     # ramp: invisible either way, but if the opacity is ever
                     # raised to debug this layer it should look like what it
@@ -1070,7 +1090,7 @@ def build_pmtiles_map(
             "source": "nrt_pmtiles",
             "source-layer": "drained_points",
             "type": "circle",
-            "maxzoom": POINT_POLY_SWITCH_ZOOM,
+            "maxzoom": SWITCH_GATE_ZOOM,
             "paint": {
                 "circle-color": drained_fill,
                 "circle-opacity": circle_opacity,
@@ -1089,7 +1109,7 @@ def build_pmtiles_map(
             "source": "nrt_pmtiles",
             "source-layer": "drained",
             "type": "fill",
-            "minzoom": POINT_POLY_SWITCH_ZOOM,
+            "minzoom": SWITCH_GATE_ZOOM,
             "paint": {"fill-color": drained_fill, "fill-opacity": drained_opacity},
         }
         nrt_drained_line_layer = {
@@ -1097,7 +1117,7 @@ def build_pmtiles_map(
             "source": "nrt_pmtiles",
             "source-layer": "drained",
             "type": "line",
-            "minzoom": POINT_POLY_SWITCH_ZOOM,
+            "minzoom": SWITCH_GATE_ZOOM,
             "paint": {
                 "line-color": drained_line,
                 "line-width": drained_width,

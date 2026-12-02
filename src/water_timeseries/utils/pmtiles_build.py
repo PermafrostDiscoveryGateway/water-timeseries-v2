@@ -113,7 +113,7 @@ DEFAULT_TIPPECANOE_ARGS: tuple[str, ...] = (
 SHARED_GEOMETRY_TILE_PROPERTIES: tuple[str, ...] = (*DEFAULT_TILE_PROPERTIES, "date_break_year")
 
 # ...and onto its centroids: the id alone. Hover is gated to the switch zoom and
-# above (``build_pmtiles_map`` passes ``min_zoom=POINT_POLY_SWITCH_ZOOM``), so it
+# above (``build_pmtiles_map`` passes ``min_zoom=SWITCH_GATE_ZOOM``), so it
 # never reads a centroid, and every property byte spent down there is a lake
 # ``--drop-densest-as-needed`` takes off the zoomed-out map -- see
 # DRAINAGE_YEAR_POINT_PROPERTIES below.
@@ -222,7 +222,7 @@ NRT_SCORED_LAYER: str = "scored"
 # from a zoomed-out tile.
 NRT_ALL_LAKES_POINT_PROPERTIES: tuple[str, ...] = ("id_geohash", "drainage_confidence")
 
-# No centroid layer for the scored lakes. Hover is gated to POINT_POLY_SWITCH_ZOOM
+# No centroid layer for the scored lakes. Hover is gated to SWITCH_GATE_ZOOM
 # and above (``build_pmtiles_map``), the layer is invisible, and the grey dots
 # below the switch already come from the base archive, so centroids here would be
 # ~1.8M features per month that nothing ever reads.
