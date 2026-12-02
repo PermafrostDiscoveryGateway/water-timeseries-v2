@@ -448,6 +448,12 @@ def build_pmtiles(
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     point_columns = tuple(property_columns if point_property_columns is None else point_property_columns)
+    if class_from and class_from not in point_columns:
+        # The style separates stable from drained with a filter on this column,
+        # and that filter runs on the centroid layer too. Baking it only as a
+        # build-time ranking input left every dot "stable" and the drained point
+        # layer matching nothing.
+        point_columns = (*point_columns, class_from)
     work_dir = work_directory(output_path)
 
     if keep_every_feature:
