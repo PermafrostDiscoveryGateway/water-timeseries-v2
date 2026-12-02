@@ -321,6 +321,56 @@ def test_resolve_nrt_monthly_tiles_url(tmp_path, monkeypatch):
     )
 
 
+def test_month_tileset_replaces_the_base_archive():
+    """With a monthly tileset the base archive is not drawn at all.
+
+    The month's archive is built from the run parquet and carries every lake
+    (`--all-lakes`), so the grey base underneath would double every stable lake
+    and show the historical columns the month is meant to replace.
+    """
+    from water_timeseries.map_utils import build_pmtiles_map
+
+    tiles_url = "http://localhost:1/nrt_2026-08_drainage.pmtiles"
+
+    def read_style(base_url):
+        m = build_pmtiles_map(
+            base_url,
+            viz_configuration_name="nrt_drainage",
+            nrt_monthly_tiles_url=tiles_url,
+            base_has_centroids=True,
+        )
+        layer = next(c for c in m._children.values() if type(c).__name__ == "PMTilesMapLibreLayerSynced")
+        return layer.style
+
+    for base_url in (None, "http://localhost:1/lakes.pmtiles"):
+        style = read_style(base_url)
+        assert set(style["sources"]) == {"nrt_pmtiles"}, f"base source added for {base_url}"
+        ids = [layer["id"] for layer in style["layers"]]
+        assert ids == ["nrt-drained-points", "nrt-drained-fill", "nrt-drained-line"], ids
+
+    # Without month tiles the base is still the map (the feature-state fallback).
+    m = build_pmtiles_map("http://localhost:1/lakes.pmtiles", viz_configuration_name="nrt_drainage")
+    layer = next(c for c in m._children.values() if type(c).__name__ == "PMTilesMapLibreLayerSynced")
+    assert "lakes_pmtiles" in layer.style["sources"]
+    assert "lakes-fill" in [layer["id"] for layer in layer.style["layers"]]
+
+    # Historical mode is untouched: base + its drained overlay.
+    m = build_pmtiles_map("http://localhost:1/lakes.pmtiles", viz_configuration_name="drainage_year")
+    layer = next(c for c in m._children.values() if type(c).__name__ == "PMTilesMapLibreLayerSynced")
+    assert "lakes_pmtiles" in layer.style["sources"]
+
+
+def test_pmtiles_map_needs_a_base_or_a_month_tileset():
+    """Neither source is an error, not a map with nothing in it."""
+    from water_timeseries.map_utils import build_pmtiles_map
+
+    with pytest.raises(ValueError, match="needs pmtiles_url"):
+        build_pmtiles_map(None, viz_configuration_name="nrt_drainage")
+
+    with pytest.raises(ValueError, match="needs pmtiles_url"):
+        build_pmtiles_map(None, viz_configuration_name="drainage_year")
+
+
 def test_build_pmtiles_map_monthly_tiles_layers():
     """The monthly tileset becomes its own source/layers, with nothing per-lake inlined."""
     from water_timeseries.map_utils import build_pmtiles_map
@@ -577,8 +627,9 @@ def test_drained_dots_are_the_same_size_in_historical_and_nrt():
 
     assert historical_drained["paint"]["circle-radius"] == DRAINED_POINT_RADIUS
     assert nrt_layers["nrt-drained-points"]["paint"]["circle-radius"] == DRAINED_POINT_RADIUS
-    # The lakes underneath either overlay are the ground, and stay smaller.
-    assert nrt_layers["lakes-points"]["paint"]["circle-radius"] == BASE_POINT_RADIUS
+    # With a month tileset the base archive is not drawn at all, so there is no
+    # second, smaller dot underneath: the month's own dots are the only ones.
+    assert "lakes-points" not in nrt_layers
     assert DRAINED_POINT_RADIUS[-1] > BASE_POINT_RADIUS[-1], "drained dots must not be the smaller mark"
 
 
@@ -1014,26 +1065,23 @@ def test_build_pmtiles_map_hide_stable_lakes_hides_base_layers():
     """
     from water_timeseries.map_utils import build_pmtiles_map
 
-    def base_layers(hide: bool) -> dict:
-        m = build_pmtiles_map(
-            "http://localhost:1/lakes.pmtiles",
+    def layers_for(**kwargs) -> dict:
+        m = build_pmtiles_map("http://localhost:1/lakes.pmtiles", **kwargs)
+        style = next(child for child in m._children.values() if hasattr(child, "style")).style
+        return {layer["id"]: layer for layer in style["layers"]}
+
+    # A month tileset is the whole map, so there are no base layers to hide --
+    # they are not in the style at all, in either state.
+    for hide in (False, True):
+        layered = layers_for(
             viz_configuration_name="nrt_drainage",
             nrt_monthly_tiles_url="http://localhost:1/nrt_2026-07_drainage.pmtiles",
             hide_stable_lakes=hide,
         )
-        style = next(child for child in m._children.values() if hasattr(child, "style")).style
-        return {layer["id"]: layer for layer in style["layers"]}
-
-    shown = base_layers(False)
-    hidden = base_layers(True)
-
-    for layer_id in ("lakes-fill", "lakes-line", "lakes-points"):
-        assert "layout" not in shown[layer_id], layer_id
-        assert hidden[layer_id]["layout"]["visibility"] == "none", layer_id
-
-    # The month's drained lakes stay visible either way.
-    for layer_id in ("nrt-drained-fill", "nrt-drained-line", "nrt-drained-points"):
-        assert hidden[layer_id].get("layout", {}).get("visibility") != "none", layer_id
+        for layer_id in ("lakes-fill", "lakes-line", "lakes-points"):
+            assert layer_id not in layered, f"{layer_id} drawn under a month tileset"
+        for layer_id in ("nrt-drained-fill", "nrt-drained-line", "nrt-drained-points"):
+            assert layered[layer_id].get("layout", {}).get("visibility") != "none", layer_id
 
 
 def test_build_pmtiles_map_hide_stable_lakes_with_drained_month():
@@ -1389,7 +1437,9 @@ def test_scored_layer_is_a_hover_target_a_user_never_sees():
     # against maplibre 2.2.1), which is what makes this work as a hover target.
     assert scored["paint"]["fill-opacity"] == 0
     assert scored.get("layout", {}).get("visibility") != "none"
-    assert layers["lakes-fill"]["paint"]["fill-opacity"] > 0
+    # No base layer under it: the month tileset replaced the base archive, so
+    # nothing else paints those lakes.
+    assert "lakes-fill" not in layers
     # Gated with the polygons: below the switch zoom the base archive's
     # centroids are what is drawn, and hover is off there anyway.
     assert scored["minzoom"] == SWITCH_GATE_ZOOM
@@ -1416,7 +1466,7 @@ def test_hiding_stable_lakes_hides_what_they_hover():
         # `visibility: none`, not zero opacity: only the former is dropped from
         # queryRenderedFeatures (see test_scored_layer_is_a_hover_target...).
         assert layers["nrt-scored-fill"]["layout"]["visibility"] == "none"
-        assert layers["lakes-fill"]["layout"]["visibility"] == "none"
+        assert "lakes-fill" not in layers, "base layer drawn under a month tileset"
         # The month's drained lakes are the point of hiding the stable ones.
         assert layers["nrt-drained-fill"].get("layout", {}).get("visibility") != "none"
 

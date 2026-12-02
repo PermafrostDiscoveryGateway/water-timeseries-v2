@@ -181,6 +181,21 @@ def _missing_required_paths(settings: dict) -> list[str]:
     # A hosted tileset stands in for a local pmtiles_file.
     if settings.get("pmtiles_url"):
         missing = [item for item in missing if not item.startswith("pmtiles_file")]
+    # ...and so does a monthly tileset in NRT mode: the month's archive is the
+    # whole map there (see build_pmtiles_map), so the mode must stay selectable
+    # without a base archive. Requiring one dropped the mode from the switcher,
+    # and with it the other mode -- available_modes() returns nothing when fewer
+    # than two are usable, so the picker vanished entirely.
+    nrt_dir = settings.get("nrt_pmtiles_dir")
+    if (
+        nrt_dir
+        and settings.get("viz_configuration") == "nrt_drainage"
+        and (
+            is_remote_path(nrt_dir)
+            or (Path(nrt_dir).is_dir() and any(Path(nrt_dir).glob("nrt_*_drainage.pmtiles")))
+        )
+    ):
+        missing = [item for item in missing if not item.startswith("pmtiles_file")]
     return missing
 
 
