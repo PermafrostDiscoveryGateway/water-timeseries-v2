@@ -142,6 +142,70 @@ def test_centroid_parquet_writes_points_in_lon_lat(tmp_path):
     assert -161 < first.x < -159 and 65 < first.y < 67
 
 
+def test_centroid_parquet_derives_the_change_class(tmp_path):
+    """The dot layer carries the class the feature budget ranks by."""
+    source = lakes_fixture(tmp_path)
+    prepared = prepare_parquet(
+        source,
+        tmp_path / "prepared.parquet",
+        columns=["id_geohash", "date_break_year"],
+        sort=False,
+    )
+    points = centroid_parquet(prepared, tmp_path / "centroids.parquet", class_from="date_break_year")
+    table = pq.read_table(points)
+
+    assert "change_class" in table.column_names
+    classes = table.column("change_class").to_pylist()
+    # The fixture sets date_break_year on the first lake only.
+    assert classes == ["drained", "stable", "stable"]
+    # The ranking column is not lifted into the tiles as well.
+    assert "date_break_year" not in table.column_names
+
+
+def test_centroid_parquet_threshold_marks_only_detections(tmp_path):
+    """With a threshold, a present-but-low value is not a detection.
+
+    NRT bakes `drainage_confidence` 0 for a lake the run evaluated and found
+    stable, so "non-null" would rank every scored lake as drained.
+    """
+    source = lakes_fixture(tmp_path)
+    prepared = prepare_parquet(
+        source,
+        tmp_path / "prepared.parquet",
+        columns=["id_geohash", "Area_start_ha"],
+        sort=False,
+    )
+    points = centroid_parquet(
+        prepared,
+        tmp_path / "centroids.parquet",
+        class_from="Area_start_ha",
+        class_threshold=11.0,
+    )
+    classes = pq.read_table(points).column("change_class").to_pylist()
+    # The fixture's Area_start_ha is 10, 11, 12.
+    assert classes == ["stable", "drained", "drained"]
+
+
+def test_centroid_parquet_without_a_class_column_is_unchanged(tmp_path):
+    source = lakes_fixture(tmp_path)
+    prepared = prepare_parquet(source, tmp_path / "prepared.parquet", columns=["id_geohash"], sort=False)
+    points = centroid_parquet(prepared, tmp_path / "centroids.parquet")
+    assert pq.read_table(points).column_names == ["id_geohash", "geometry"]
+
+
+def test_class_ranking_needs_the_tylertoo_engine(tmp_path, monkeypatch):
+    """tippecanoe has no rank column, so asking for one must fail loudly."""
+    monkeypatch.setenv("WTS_TILER", "tippecanoe")
+    monkeypatch.setattr(pmtiles_build, "find_tippecanoe", lambda: "/usr/bin/tippecanoe")
+
+    with pytest.raises(ValueError, match="class_from needs the tylertoo engine"):
+        pmtiles_build.build_pmtiles(
+            lakes_fixture(tmp_path),
+            tmp_path / "lakes.pmtiles",
+            class_from="date_break_year",
+        )
+
+
 @pytest.mark.skipif(not HAS_TYLERTOO, reason="tylertoo is not installed")
 def test_build_pmtiles_dispatches_to_tylertoo(tmp_path, monkeypatch):
     monkeypatch.delenv("WTS_TILER", raising=False)

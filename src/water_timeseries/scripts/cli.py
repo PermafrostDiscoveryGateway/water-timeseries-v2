@@ -288,6 +288,7 @@ def build_pmtiles(
     vector_file: Path | None = None,
     output_file: Path | None = None,
     pmtiles_file: Path | None = None,
+    prioritise_drained: bool = False,
     keep_geojsonl: bool | None = None,
     logfile: str | None = None,
     verbose: int = 0,
@@ -303,6 +304,11 @@ def build_pmtiles(
     in the overlays, which build separately and far more cheaply
     (``build-drained-pmtiles`` and ``build-nrt-pmtiles``); rebuild this one only
     when the lake geometry itself changes. ~35 min for 4M lakes.
+
+    ``--prioritise-drained`` ranks the centroids by ``date_break_year`` before
+    the per-level feature budget runs, so lakes that drained stay on screen when
+    a zoomed-out tile has to drop features instead of being thinned at the same
+    rate as the stable ones. Tylertoo only.
 
     Requires tippecanoe on PATH (``brew install tippecanoe``). Upload the resulting
     ``.pmtiles`` file to object storage (S3, GCS, etc.) and pass ``--pmtiles-url`` to
@@ -356,7 +362,12 @@ def build_pmtiles(
     require_tiler()
 
     print(f"Building PMTiles from {vector_file_path} -> {output_file_path}")
-    build_pmtiles_shared_geometry(vector_file_path, output_file_path, keep_geojsonl=keep_geojsonl_val)
+    build_pmtiles_shared_geometry(
+        vector_file_path,
+        output_file_path,
+        keep_geojsonl=keep_geojsonl_val,
+        class_from="date_break_year" if prioritise_drained else None,
+    )
     print(f"Wrote PMTiles archive: {output_file_path}")
 
 

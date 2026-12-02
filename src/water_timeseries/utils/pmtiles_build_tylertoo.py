@@ -246,6 +246,9 @@ def centroid_parquet(
     *,
     id_column: str = ID_COLUMN,
     columns: Sequence[str] = (ID_COLUMN,),
+    class_from: str | None = None,
+    class_column: str = "change_class",
+    class_threshold: float | None = None,
 ) -> Path:
     """Write the low-zoom dot layer's input: the id and a centroid point per lake.
 
@@ -264,9 +267,28 @@ def centroid_parquet(
 
     writer: pq.ParquetWriter | None = None
     try:
-        for batch in source.iter_batches(batch_size=100_000, columns=[*keep, GEOMETRY_COLUMN]):
+        rank_source = class_from if (class_from and class_from in source.schema_arrow.names) else None
+        read_columns = [*keep, GEOMETRY_COLUMN]
+        if rank_source and rank_source not in keep:
+            read_columns.append(rank_source)
+
+        for batch in source.iter_batches(batch_size=100_000, columns=read_columns):
             points = shapely.centroid(shapely.from_wkb(batch.column(GEOMETRY_COLUMN).to_pylist()))
             data = {col: batch.column(col) for col in keep}
+            if rank_source:
+                values = batch.column(rank_source)
+                # A value -- not a null, not NaN -- means "this one changed".
+                present = pc.is_valid(values)
+                if pa.types.is_floating(values.type):
+                    # Kleene: a null is not NaN either, and plain `and_` would
+                    # turn the whole test null instead of false.
+                    present = pc.and_kleene(present, pc.invert(pc.is_nan(values)))
+                if class_threshold is not None:
+                    # A value alone is not enough: NRT bakes 0 for a lake it
+                    # evaluated and found stable, and only >= 1 is a detection.
+                    present = pc.and_kleene(present, pc.greater_equal(values, class_threshold))
+                present = pc.fill_null(present, False)
+                data[class_column] = pc.if_else(present, "drained", "stable")
             data[GEOMETRY_COLUMN] = pa.array(shapely.to_wkb(points), type=pa.binary())
             table = pa.table(data)
             if geo_metadata is not None:
@@ -298,6 +320,7 @@ def _layer_archive(
     keep_every_feature: bool,
     work_dir: Path,
     keep_intermediate: bool,
+    class_rank: tuple[str, Mapping[str, int]] | None = None,
 ) -> Path:
     """Tile one input into its own PMTiles archive: overview, then export."""
     output_path = Path(output_path)
@@ -323,6 +346,13 @@ def _layer_archive(
         # A point grid of exactly 0 is degenerate (it put all 20k points in the z0 level
         # and left z1-z9 empty); 0.05 GSD is the practical "no thinning" setting.
         point_thinning=0.05 if keep_every_feature else None,
+        # Who wins the per-level feature budget. With a class ranking the
+        # features that matter (a drained lake) survive a zoomed-out tile while
+        # the context is thinned around them, instead of every class thinning at
+        # the same rate -- which is what lost the drainage signal above the
+        # switch zoom.
+        class_rank_column=class_rank[0] if class_rank else None,
+        class_ranks=dict(class_rank[1]) if class_rank else None,
     )
     api.export_pmtiles(
         str(overview_path),
@@ -377,6 +407,10 @@ def build_pmtiles(
     points_zoom: tuple[int, int] = DEFAULT_POINTS_ZOOM,
     id_column: str = ID_COLUMN,
     keep_intermediate: bool = False,
+    class_from: str | None = None,
+    class_column: str = "change_class",
+    class_ranks: Mapping[str, int] | None = None,
+    class_threshold: float | None = None,
 ) -> Path:
     """Convert a lake GeoParquet file to a single ``.pmtiles`` archive with tylertoo.
 
@@ -404,6 +438,17 @@ def build_pmtiles(
         points_zoom: Zoom range for the centroid layer.
         id_column: Column carrying the lake id.
         keep_intermediate: Keep the prepared parquets and overviews beside the output.
+        class_from: Column whose non-null values mark the features that must
+            survive thinning. The centroid layer gets a `class_column` written
+            from it: "drained" where `class_from` has a value, "stable" where it
+            does not. Nothing is added when this is None.
+        class_column: Name of that derived column (default `change_class`).
+        class_ranks: Priority per class, higher wins; only meaningful with
+            `class_from`. Defaults to {"drained": 1, "stable": 0}.
+        class_threshold: When set, a feature counts as "drained" if `class_from`
+            is at least this value (the NRT months pass 1 for
+            `drainage_confidence`; 0 means "evaluated, stable" there). Without
+            it, any non-null value counts.
 
     Returns:
         Path to the created PMTiles file.
@@ -413,6 +458,12 @@ def build_pmtiles(
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     point_columns = tuple(property_columns if point_property_columns is None else point_property_columns)
+    if class_from and class_from not in point_columns:
+        # The style separates stable from drained with a filter on this column,
+        # and that filter runs on the centroid layer too. Baking it only as a
+        # build-time ranking input left every dot "stable" and the drained point
+        # layer matching nothing.
+        point_columns = (*point_columns, class_from)
     work_dir = work_directory(output_path)
 
     if keep_every_feature:
@@ -433,7 +484,13 @@ def build_pmtiles(
         work_dir / "lakes_points.parquet",
         id_column=id_column,
         columns=point_columns,
+        class_from=class_from,
+        class_column=class_column,
+        class_threshold=class_threshold,
     )
+    rank = None
+    if class_from:
+        rank = (class_column, dict(class_ranks or {"drained": 1, "stable": 0}))
     print(f"Prepared and sorted the input in {time.perf_counter() - started:.0f}s ({work_dir})")
 
     poly_archive = _layer_archive(
@@ -461,6 +518,7 @@ def build_pmtiles(
         keep_every_feature=keep_every_feature,
         work_dir=work_dir,
         keep_intermediate=keep_intermediate,
+        class_rank=rank,
     )
 
     _pyramid(
