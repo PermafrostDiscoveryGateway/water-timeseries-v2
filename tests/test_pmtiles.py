@@ -882,6 +882,42 @@ def test_shipped_style_archives_are_classified_from_their_own_metadata():
     assert not archive_bakes_low_zoom_centroids(metadata)
 
 
+def test_nrt_category_filter_excludes_the_stable_value():
+    """Unchecking "Stable" must drop `drainage_confidence == 0` from the month's tiles.
+
+    A complete month archive (`--all-lakes`) carries every lake, including the
+    ones the run evaluated and found stable -- baked as 0. While the month's
+    tileset held only drained lakes (1-3) this never came up, and the category
+    filter had no entry for 0; unchecking every box then left ~1.8M stable lakes
+    painted on the map.
+    """
+    from water_timeseries.map_utils import build_pmtiles_map
+
+    tiles_url = "http://localhost:1/nrt_2026-08_drainage.pmtiles"
+
+    def read_filter(hidden):
+        m = build_pmtiles_map(
+            "http://localhost:1/lakes.pmtiles",
+            viz_configuration_name="nrt_drainage",
+            nrt_monthly_tiles_url=tiles_url,
+            hidden_categories=frozenset(hidden),
+        )
+        layers = _style_layers(m.get_root().render(), "nrt-drained-fill")
+        return layers["nrt-drained-fill"].get("filter")
+
+    stable_only = read_filter({"stable"})
+    assert stable_only == [
+        "!",
+        ["in", ["coalesce", ["get", "drainage_confidence"], -1], ["literal", [0]]],
+    ], f"stable not excluded: {stable_only}"
+
+    everything = read_filter({"stable", "no_data", "low", "medium", "high"})
+    assert everything == [
+        "!",
+        ["in", ["coalesce", ["get", "drainage_confidence"], -1], ["literal", [-1, 0, 1, 2, 3]]],
+    ], f"a category would still draw: {everything}"
+
+
 def test_hover_gate_starts_where_the_polygons_do():
     """Hover reads polygon properties, so it must open exactly where they are drawn.
 

@@ -1127,8 +1127,16 @@ def build_pmtiles_map(
 
         # drainage_confidence is absent (coalesced to -1) for drained lakes
         # with no ARIMA confidence score -- that's the "no data" category.
+        # Every category the legend offers, mapped to the value baked into the
+        # tiles. "stable" is 0 -- evaluated, no drainage criterion met -- and it
+        # only reaches this tileset at all when the month's archive is built from
+        # the run parquet whole (`build-nrt-pmtiles --all-lakes`), which is how
+        # the complete monthly archives are made. Without the 0 here, unchecking
+        # every category still left those lakes drawn: their value matched no
+        # entry, so the filter never excluded them.
         hidden_confidence_values = {
             "no_data": -1,
+            "stable": 0,
             "low": 1,
             "medium": 2,
             "high": 3,
