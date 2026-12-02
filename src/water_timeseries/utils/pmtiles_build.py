@@ -558,6 +558,7 @@ def build_pmtiles(
     class_from: str | None = None,
     class_column: str = "change_class",
     class_ranks: Mapping[str, int] | None = None,
+    class_threshold: float | None = None,
 ) -> Path:
     """Convert a lake GeoParquet file to a single ``.pmtiles`` archive.
 
@@ -591,6 +592,10 @@ def build_pmtiles(
         class_column: Name of that derived column (default ``change_class``).
         class_ranks: Priority per class, higher wins. Defaults to
             ``{"drained": 1, "stable": 0}``.
+        class_threshold: Count a feature as "drained" only when ``class_from`` is
+            at least this value. NRT passes ``1`` for ``drainage_confidence``;
+            without it any non-null value counts (the historical
+            ``date_break_year`` case).
 
     Returns:
         Path to the created PMTiles file.
@@ -622,6 +627,7 @@ def build_pmtiles(
             class_from=class_from,
             class_column=class_column,
             class_ranks=class_ranks,
+            class_threshold=class_threshold,
         )
 
     if class_from:
@@ -1142,6 +1148,12 @@ def build_pmtiles_nrt_all_lakes(
         build_pmtiles(
             run_parquet,
             target,
+            # Keep the month's detections when a zoomed-out tile is thinned. The
+            # month archive carries every lake, and `drainage_confidence` 0 is a
+            # lake the run evaluated and found stable, so the threshold is 1.
+            class_from="drainage_confidence" if "drainage_confidence" in property_columns else None,
+            class_threshold=1.0,
+
             property_columns=property_columns,
             point_property_columns=point_property_columns,
             layer_names=layer_names,

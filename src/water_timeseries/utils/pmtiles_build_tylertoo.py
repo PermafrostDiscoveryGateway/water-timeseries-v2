@@ -248,6 +248,7 @@ def centroid_parquet(
     columns: Sequence[str] = (ID_COLUMN,),
     class_from: str | None = None,
     class_column: str = "change_class",
+    class_threshold: float | None = None,
 ) -> Path:
     """Write the low-zoom dot layer's input: the id and a centroid point per lake.
 
@@ -282,6 +283,10 @@ def centroid_parquet(
                     # Kleene: a null is not NaN either, and plain `and_` would
                     # turn the whole test null instead of false.
                     present = pc.and_kleene(present, pc.invert(pc.is_nan(values)))
+                if class_threshold is not None:
+                    # A value alone is not enough: NRT bakes 0 for a lake it
+                    # evaluated and found stable, and only >= 1 is a detection.
+                    present = pc.and_kleene(present, pc.greater_equal(values, class_threshold))
                 present = pc.fill_null(present, False)
                 data[class_column] = pc.if_else(present, "drained", "stable")
             data[GEOMETRY_COLUMN] = pa.array(shapely.to_wkb(points), type=pa.binary())
@@ -405,6 +410,7 @@ def build_pmtiles(
     class_from: str | None = None,
     class_column: str = "change_class",
     class_ranks: Mapping[str, int] | None = None,
+    class_threshold: float | None = None,
 ) -> Path:
     """Convert a lake GeoParquet file to a single ``.pmtiles`` archive with tylertoo.
 
@@ -439,6 +445,10 @@ def build_pmtiles(
         class_column: Name of that derived column (default `change_class`).
         class_ranks: Priority per class, higher wins; only meaningful with
             `class_from`. Defaults to {"drained": 1, "stable": 0}.
+        class_threshold: When set, a feature counts as "drained" if `class_from`
+            is at least this value (the NRT months pass 1 for
+            `drainage_confidence`; 0 means "evaluated, stable" there). Without
+            it, any non-null value counts.
 
     Returns:
         Path to the created PMTiles file.
@@ -476,6 +486,7 @@ def build_pmtiles(
         columns=point_columns,
         class_from=class_from,
         class_column=class_column,
+        class_threshold=class_threshold,
     )
     rank = None
     if class_from:
