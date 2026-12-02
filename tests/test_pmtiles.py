@@ -10,6 +10,7 @@ import pytest
 from water_timeseries.map_utils import SWITCH_GATE_ZOOM
 from water_timeseries.utils.pmtiles_build import (
     DEFAULT_TILE_PROPERTIES,
+    HISTORICAL_TILE_PROPERTIES,
     NRT_SCORED_LAYER,
     NRT_SCORED_TILE_PROPERTIES,
     POINT_POLY_OVERLAP_ZOOMS,
@@ -855,6 +856,11 @@ def test_shared_base_polygons_keep_what_a_stable_lake_hovers():
     # date_break_year is what STABLE_LAKE_FILTER tests, and it is null (so
     # dropped) for a stable lake like this one.
     assert "date_break_year" in SHARED_GEOMETRY_TILE_PROPERTIES
+    # ...but the historical archive adds the date itself: hover needs the month,
+    # and on the tylertoo path a null timestamp casts to null and is dropped.
+    assert "date_break" in HISTORICAL_TILE_PROPERTIES
+    assert "date_break_month" in HISTORICAL_TILE_PROPERTIES
+    assert "date_break" not in SHARED_GEOMETRY_TILE_PROPERTIES
     assert "date_break_year" not in shown
 
     # Centroids stay id-only: hover is gated above the switch zoom and never

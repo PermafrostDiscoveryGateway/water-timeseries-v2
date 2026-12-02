@@ -32,13 +32,18 @@ from water_timeseries.utils.cli import (
     mode_configs,
 )
 from water_timeseries.utils.pmtiles_build import (
+    HISTORICAL_TILE_PROPERTIES,
+    SHARED_GEOMETRY_POINT_PROPERTIES,
+    SHARED_GEOMETRY_TILE_PROPERTIES,
     build_pmtiles_historical_drained,
     build_pmtiles_nrt_all_lakes,
     build_pmtiles_nrt_monthly,
-    build_pmtiles_shared_geometry,
     find_nrt_run_parquets,
     historical_drained_tiles_path,
     require_tiler,
+)
+from water_timeseries.utils.pmtiles_build import (
+    build_pmtiles as build_pmtiles_archive,
 )
 from water_timeseries.utils.pmtiles_serve import PmtilesServer
 
@@ -289,6 +294,7 @@ def build_pmtiles(
     output_file: Path | None = None,
     pmtiles_file: Path | None = None,
     prioritise_drained: bool = False,
+    break_date: bool = False,
     keep_geojsonl: bool | None = None,
     logfile: str | None = None,
     verbose: int = 0,
@@ -304,6 +310,11 @@ def build_pmtiles(
     in the overlays, which build separately and far more cheaply
     (``build-drained-pmtiles`` and ``build-nrt-pmtiles``); rebuild this one only
     when the lake geometry itself changes. ~35 min for 4M lakes.
+
+    ``--break-date`` bakes ``date_break`` and ``date_break_month`` into the
+    polygons, so the historical hover can show the month and not just the year.
+    Tylertoo only: the pandas GeoJSONL export would stringify 4M null break dates
+    to "NaT" instead of dropping them.
 
     ``--prioritise-drained`` ranks the centroids by ``date_break_year`` before
     the per-level feature budget runs, so lakes that drained stay on screen when
@@ -362,9 +373,11 @@ def build_pmtiles(
     require_tiler()
 
     print(f"Building PMTiles from {vector_file_path} -> {output_file_path}")
-    build_pmtiles_shared_geometry(
+    build_pmtiles_archive(
         vector_file_path,
         output_file_path,
+        property_columns=HISTORICAL_TILE_PROPERTIES if break_date else SHARED_GEOMETRY_TILE_PROPERTIES,
+        point_property_columns=SHARED_GEOMETRY_POINT_PROPERTIES,
         keep_geojsonl=keep_geojsonl_val,
         class_from="date_break_year" if prioritise_drained else None,
     )
