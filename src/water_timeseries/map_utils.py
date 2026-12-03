@@ -339,10 +339,13 @@ class PMTilesMapLibreTooltipWithRounding(folium.elements.JSCSSMixin, branca.elem
     // from two different layers).
     const HIDE_WITH_BREAK = new Set(["Area_start_ha", "Area_end_ha", "NetChange_ha", "NetChange_perc"]);
     if (props["date_break"] !== undefined && props["date_break"] !== null && HIDE_WITH_BREAK.has(key)) { return ""; }
+    // Categories, not measurements: a year and a confidence level are whole
+    // numbers, everything else keeps two decimals.
+    const INTEGER_FIELDS = new Set(["date_break_year", "drainage_confidence"]);
     if (typeof value === 'number') {
-    displayVal = value.toFixed(2);
+    displayVal = INTEGER_FIELDS.has(key) ? String(Math.round(value)) : value.toFixed(2);
     } else if (typeof value === 'string' && !isNaN(value) && value.includes('.')) {
-    displayVal = parseFloat(value).toFixed(2);
+    displayVal = INTEGER_FIELDS.has(key) ? String(Math.round(parseFloat(value))) : parseFloat(value).toFixed(2);
     }
     return `<tr><td>${displayKey}</td><td style="text-align: right">${displayVal}</td></tr>`;
     }).join("")}
