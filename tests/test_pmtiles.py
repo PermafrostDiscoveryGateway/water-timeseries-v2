@@ -189,6 +189,21 @@ def test_find_nrt_run_parquets_reads_both_directory_layouts(tmp_path):
     assert find_nrt_run_parquets(tmp_path, months=["2026-08"]) == {"2026-08": found["2026-08"]}
 
 
+def test_nrt_tile_properties_are_hectares_not_normalized():
+    """The hover reads these; a normalized area (0-1) tells a reader nothing."""
+    from water_timeseries.utils.pmtiles_build import NRT_MONTHLY_TILE_PROPERTIES
+
+    props = set(NRT_MONTHLY_TILE_PROPERTIES)
+    assert {
+        "water_observed_absolute",
+        "water_predicted_absolute",
+        "water_predicted_ci_absolute",
+        "water_residual_absolute",
+    } <= props
+    # The relative series are deliberately not baked.
+    assert not {"water_observed", "water_predicted", "water_residual"} & props
+
+
 def test_build_pmtiles_nrt_all_lakes_builds_one_archive_per_month(tmp_path, monkeypatch):
     """Every lake in the run parquet, under the layer names the style already reads."""
     from water_timeseries.utils import pmtiles_build as pb

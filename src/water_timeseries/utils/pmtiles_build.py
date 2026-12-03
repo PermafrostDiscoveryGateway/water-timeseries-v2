@@ -152,13 +152,15 @@ NRT_MONTHLY_TILE_PROPERTIES: tuple[str, ...] = (
     "drainage_confidence",
     "water_change_ha",
     "water_change_perc",
-    "pre_break_median",
-    "post_break_median",
-    "water_observed",
-    "water_predicted",
-    "water_residual",
-    "water_predicted_lower_90",
-    "water_predicted_upper_90",
+    # Hectares, not the 0-1 normalized series the run is computed in: the hover
+    # shows these, and a relative area means nothing to a reader (v0.16.7 baked
+    # the same four). The relative columns stay out of the tiles.
+    "water_observed_absolute",
+    "water_predicted_absolute",
+    "water_predicted_ci_absolute",
+    "water_residual_absolute",
+    "water_predicted_lower_90_absolute",
+    "water_predicted_upper_90_absolute",
 )
 
 # The monthly overlay holds tens of thousands of features, not millions, and
