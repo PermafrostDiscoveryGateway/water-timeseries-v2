@@ -122,7 +122,13 @@ SHARED_GEOMETRY_TILE_PROPERTIES: tuple[str, ...] = (*DEFAULT_TILE_PROPERTIES, "d
 HISTORICAL_TILE_PROPERTIES: tuple[str, ...] = (
     *SHARED_GEOMETRY_TILE_PROPERTIES,
     "date_break",
-    "date_break_month",
+    # A drained lake reports its own before/after/change rows in the hover, the
+    # v0.16.7 set; the base area columns stay for stable lakes (the tooltip
+    # hides them when a break date is present).
+    "pre_break_median",
+    "post_break_median",
+    "water_change_ha",
+    "water_change_perc",
 )
 
 # ...and onto its centroids: the id alone. Hover is gated to the switch zoom and
@@ -148,17 +154,16 @@ DRAINAGE_YEAR_POINT_PROPERTIES: tuple[str, ...] = ("id_geohash", "date_break_yea
 # browser on every rerun (see build_pmtiles_nrt_monthly).
 NRT_MONTHLY_TILE_PROPERTIES: tuple[str, ...] = (
     "id_geohash",
-    "analysis_month",
+    # The month's analysis date, so the hover can print "Analysis date
+    # [YYYY-MM]: 2026-08-01". `analysis_month` is not in the run parquet.
+    "date",
     "drainage_confidence",
-    "water_change_ha",
-    "water_change_perc",
-    "pre_break_median",
-    "post_break_median",
-    "water_observed",
-    "water_predicted",
-    "water_residual",
-    "water_predicted_lower_90",
-    "water_predicted_upper_90",
+    # Hectares, not the 0-1 normalized series the run is computed in. Same fields
+    # the v0.16.7 tooltip listed, in the same order.
+    "water_observed_absolute",
+    "water_predicted_absolute",
+    "water_predicted_ci_absolute",
+    "water_residual_absolute",
 )
 
 # The monthly overlay holds tens of thousands of features, not millions, and
