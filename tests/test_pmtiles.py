@@ -874,7 +874,16 @@ def test_shared_base_polygons_keep_what_a_stable_lake_hovers():
     # ...but the historical archive adds the date itself: hover needs the month,
     # and on the tylertoo path a null timestamp casts to null and is dropped.
     assert "date_break" in HISTORICAL_TILE_PROPERTIES
-    assert "date_break_month" in HISTORICAL_TILE_PROPERTIES
+    # The date row carries the month; a separate month row is noise in the hover.
+    assert "date_break_month" not in HISTORICAL_TILE_PROPERTIES
+    # The v0.16.7 drained-tile set: before/after/change, which is what a drained
+    # lake's tooltip shows.
+    assert {
+        "pre_break_median",
+        "post_break_median",
+        "water_change_ha",
+        "water_change_perc",
+    } <= set(HISTORICAL_TILE_PROPERTIES)
     assert "date_break" not in SHARED_GEOMETRY_TILE_PROPERTIES
     assert "date_break_year" not in shown
 

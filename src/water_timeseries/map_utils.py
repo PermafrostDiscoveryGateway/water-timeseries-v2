@@ -282,10 +282,6 @@ class PMTilesMapLibreTooltipWithRounding(folium.elements.JSCSSMixin, branca.elem
     autoPan: true,
     autoPanPadding: [50, 50]
     });
-    // Whole-number categories, not measured quantities -- skip toFixed(2).
-    const integerFields_{{ this.get_name() }} = new Set([
-    "date_break_year", "date_break_month", "drainage_confidence",
-    ]);
     var columnAliases_{{ this.get_name() }} = {{ this.column_aliases_json }};
     var propertyOverrides_{{ this.get_name() }} = {{ this.property_overrides_json }};
     var filterLayers_{{ this.get_name() }} = {{ this.filter_layers_json }};
@@ -338,13 +334,15 @@ class PMTilesMapLibreTooltipWithRounding(folium.elements.JSCSSMixin, branca.elem
     if (asText === "" || ["nat", "nan", "none", "null"].includes(asText.toLowerCase())) { return ""; }
     let displayKey = aliases[key] || key;
     let displayVal = value;
-    const isInteger = integerFields_{{ this.get_name() }}.has(key);
-    const decimalOpts = { minimumFractionDigits: 2, maximumFractionDigits: 2 };
+    // A lake with a break date reports its own before/after/change rows; the
+    // base area columns belong to a stable lake's tooltip (v0.16.7 read them
+    // from two different layers).
+    const HIDE_WITH_BREAK = new Set(["Area_start_ha", "Area_end_ha", "NetChange_ha", "NetChange_perc"]);
+    if (props["date_break"] !== undefined && props["date_break"] !== null && HIDE_WITH_BREAK.has(key)) { return ""; }
     if (typeof value === 'number') {
-    displayVal = isInteger ? String(Math.round(value)) : value.toLocaleString(undefined, decimalOpts);
+    displayVal = value.toFixed(2);
     } else if (typeof value === 'string' && !isNaN(value) && value.includes('.')) {
-    const parsed = parseFloat(value);
-    displayVal = isInteger ? String(Math.round(parsed)) : parsed.toLocaleString(undefined, decimalOpts);
+    displayVal = parseFloat(value).toFixed(2);
     }
     return `<tr><td>${displayKey}</td><td style="text-align: right">${displayVal}</td></tr>`;
     }).join("")}
@@ -632,7 +630,6 @@ def build_pmtiles_map(
             "id_geohash": "Lake ID",
             "date_break": "Break date [YYYY-MM]",
             "date_break_year": "Year of change",
-            "date_break_month": "Month of change",
             "pre_break_median": "Lake area before break [ha]",
             "post_break_median": "Lake area after break [ha]",
             "water_change_ha": "Change of water area [ha]",
@@ -670,7 +667,7 @@ def build_pmtiles_map(
             "water_predicted_absolute": "Predicted water area [ha]",
             "water_predicted_ci_absolute": "Predicted water area range [ha]",
             "water_residual_absolute": "Difference of lake area from prediction [ha]",
-            "drainage_confidence": "Confidence of drainage detection [1 (low) to 3 (high); -1 = not evaluated]",
+            "drainage_confidence": "Confidence of drainage detection [0 (low) to 3 (high)]",
             "water_change_ha": "Change of water area [ha]",
             "water_change_perc": "Change of water area [%]",
             "pre_break_median": "Lake area before break [ha]",
