@@ -112,6 +112,19 @@ DEFAULT_TIPPECANOE_ARGS: tuple[str, ...] = (
 # placeholder the tooltip then has to filter back out.
 SHARED_GEOMETRY_TILE_PROPERTIES: tuple[str, ...] = (*DEFAULT_TILE_PROPERTIES, "date_break_year")
 
+# ...and the historical archive adds the break date itself, which is what the
+# hover needs: "Drainage year: 2025" alone hides the month. `date_break` is a
+# timestamp, so it is only truthful on the tylertoo path -- there a null casts to
+# null and MVT drops the property, while the pandas GeoJSONL export stringifies
+# 4M nulls to "NaT". Kept out of SHARED_GEOMETRY_TILE_PROPERTIES for that reason
+# (a stable lake has no break date, and 4M NaT placeholders are the cost the
+# tooltip then has to filter back out).
+HISTORICAL_TILE_PROPERTIES: tuple[str, ...] = (
+    *SHARED_GEOMETRY_TILE_PROPERTIES,
+    "date_break",
+    "date_break_month",
+)
+
 # ...and onto its centroids: the id alone. Hover is gated to the switch zoom and
 # above (``build_pmtiles_map`` passes ``min_zoom=SWITCH_GATE_ZOOM``), so it
 # never reads a centroid, and every property byte spent down there is a lake

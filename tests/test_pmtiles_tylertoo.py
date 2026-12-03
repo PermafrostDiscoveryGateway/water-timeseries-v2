@@ -120,7 +120,12 @@ def test_prepare_parquet_renders_datetimes_as_strings(tmp_path):
     gdf.to_parquet(source)
 
     prepared = prepare_parquet(source, tmp_path / "prepared.parquet", columns=["date_break"], sort=False)
-    assert str(pq.read_table(prepared).schema.field("date_break").type) == "string"
+    table = pq.read_table(prepared)
+    assert str(table.schema.field("date_break").type) == "string"
+    # A date the tooltip can print: the raw cast carried microseconds
+    # ("2025-08-01 00:00:00.000000"), which is not a hover value.
+    values = [v for v in table.column("date_break").to_pylist() if v]
+    assert values and all(len(v) == 10 and v[4] == "-" and v[7] == "-" for v in values), values
 
 
 def test_centroid_parquet_writes_points_in_lon_lat(tmp_path):
