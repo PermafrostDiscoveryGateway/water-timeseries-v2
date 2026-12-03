@@ -67,6 +67,10 @@ from water_timeseries.utils.visualization import (
 _ee_project = os.environ.get("EE_PROJECT") or None
 
 
+# Lake-scope labels shared by the sidebar radio and the heatmap flip.
+SHOW_ALL = "Show all"
+SHOW_DRAINED = "Show drained only"
+
 def _init_ee() -> None:
     try:
         env_token = os.environ.get("EARTHENGINE_TOKEN")
@@ -1585,10 +1589,10 @@ def create_app(
     # once on the flip -- the user can still switch stable lakes back on while
     # the overlay is up.
     if drained_just_enabled:
-        st.session_state["_hide_stable_before_drained"] = bool(st.session_state.get("toggle_hide_stable_lakes", False))
-        st.session_state["toggle_hide_stable_lakes"] = True
+        st.session_state["_lake_scope_before_drained"] = st.session_state.get("drainage_lake_scope", SHOW_ALL)
+        st.session_state["drainage_lake_scope"] = SHOW_DRAINED
     elif drained_just_disabled:
-        st.session_state["toggle_hide_stable_lakes"] = bool(st.session_state.pop("_hide_stable_before_drained", False))
+        st.session_state["drainage_lake_scope"] = st.session_state.pop("_lake_scope_before_drained", SHOW_ALL)
     drained_breaks = None
     drained_label = None
 
@@ -1691,10 +1695,18 @@ def create_app(
                     set_desired_view(overview_center["lat"], overview_center["lon"], 6)
 
                 if viz_configuration_name == "drainage_year":
-                    hide_stable_lakes = st.toggle(
-                        "Hide stable lakes",
-                        key="toggle_hide_stable_lakes",
+                    # Same idea as the NRT category boxes: the default shows every
+                    # lake, the second option leaves only the lakes that carry a
+                    # break date (the overlay's subject) on the map.
+                    scope = st.sidebar.radio(
+                        "Lakes",
+                        (SHOW_ALL, SHOW_DRAINED),
+                        index=0,
+                        key="drainage_lake_scope",
+                        horizontal=True,
+                        help="Show every lake, or only the lakes with a break date.",
                     )
+                    hide_stable_lakes = scope == SHOW_DRAINED
                     sync_flag_param("hide_stable", hide_stable_lakes)
                 else:
                     hide_stable_lakes = False
