@@ -4,7 +4,8 @@ from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
 
 import streamlit as st
-import streamlit.components.v1 as components
+
+from water_timeseries.dashboard.html_block import render_html
 
 # Set this to the *distribution* name of your installed package (the name shown
 # by `pip show <name>`, i.e. the `name` field in pyproject.toml / setup.cfg).
@@ -257,7 +258,7 @@ def _show_tutorial_dialog(sections: dict[str, str]) -> None:
 
     _col1, col2, _col3 = st.columns([2, 1, 2])
     with col2:
-        components.html(_CLOSE_BUTTON_HTML, height=42)
+        render_html(_CLOSE_BUTTON_HTML, height=42)
 
 
 # =============================================================================
