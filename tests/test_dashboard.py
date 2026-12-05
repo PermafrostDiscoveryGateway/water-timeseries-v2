@@ -10,6 +10,32 @@ def test_build_pmtiles_map_returns_folium_map():
     assert any("pmtiles" in str(type(c)).lower() for c in children)
 
 
+def test_high_confidence_month_counts_only_counts_level_three():
+    """The month radio names the high-confidence shortlist, not every detection.
+
+    A month's breaks table holds every detection (hundreds of thousands), so a
+    total is unreadable; confidence 3 is the class the map draws red.
+    """
+    import pandas as pd
+
+    from water_timeseries.dashboard.map_viewer import high_confidence_month_counts
+
+    breaks = pd.DataFrame(
+        {
+            "analysis_month": ["2026-07", "2026-07", "2026-07", "2026-08", "2026-08"],
+            "drainage_confidence": [3, 3, 1, 2, 3],
+        }
+    )
+    counts = high_confidence_month_counts(breaks)
+    assert counts.to_dict() == {"2026-07": 2, "2026-08": 1}
+
+    # A table with no confidence column (historical backfill) counts nothing.
+    assert high_confidence_month_counts(breaks.drop(columns=["drainage_confidence"])).empty
+    # Null confidences never count.
+    nulls = pd.DataFrame({"analysis_month": ["2026-09"], "drainage_confidence": [None]})
+    assert high_confidence_month_counts(nulls).empty
+
+
 def test_build_pmtiles_map_with_drained_ids():
     import folium
 

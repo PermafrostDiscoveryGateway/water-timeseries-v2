@@ -785,6 +785,25 @@ class MapViewer:
             st.session_state.zoom_level = self.zoom
 
 
+def high_confidence_month_counts(breaks: pd.DataFrame, level: int = 3) -> pd.Series:
+    """Rows per ``analysis_month`` at ``drainage_confidence == level``.
+
+    What the NRT month radio counts. The table holds every detection, and a month
+    can carry hundreds of thousands of them, so a total is not a number a reader
+    can act on -- the high-confidence class is the one the map already colours
+    red, and it is the shortlist worth naming.
+
+    A table without the confidence column (historical rows backfilled into the
+    same parquet) counts nothing: those rows were never scored.
+    """
+    if breaks is None or breaks.empty or "analysis_month" not in breaks.columns:
+        return pd.Series(dtype="int64")
+    if "drainage_confidence" not in breaks.columns:
+        return pd.Series(dtype="int64")
+    confidence = pd.to_numeric(breaks["drainage_confidence"], errors="coerce")
+    return breaks.loc[confidence == level, "analysis_month"].value_counts()
+
+
 def _sanitize_geojson_properties(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     """Convert non-JSON-serializable values (e.g., Timestamp) to strings."""
     sanitized = gdf.copy()
@@ -1476,7 +1495,7 @@ def create_app(
         if available_conf_months:
             latest_year = available_conf_months[-1][:4]
             year_months = [m for m in available_conf_months if m.startswith(latest_year)]
-            month_counts = precomputed_breaks["analysis_month"].value_counts()
+            month_counts = high_confidence_month_counts(precomputed_breaks)
 
             st.sidebar.divider()
             st.sidebar.subheader(f"Drainage Status {latest_year}")
@@ -1485,8 +1504,11 @@ def create_app(
                 year_months,
                 index=len(year_months) - 1,
                 key="nrt_confidence_month",
-                format_func=lambda m: f"{m}  ·  {int(month_counts.get(m, 0))} drained",
-                help="Colors lakes by their drainage signal for the selected month.",
+                format_func=lambda m: f"{m}  ·  {int(month_counts.get(m, 0))} drainage candidates",
+                help=(
+                    "Colors lakes by their drainage signal for the selected month. "
+                    "The count is the month's high-confidence (3) detections."
+                ),
             )
 
             month_rows = precomputed_breaks[precomputed_breaks["analysis_month"] == selected_conf_month]
