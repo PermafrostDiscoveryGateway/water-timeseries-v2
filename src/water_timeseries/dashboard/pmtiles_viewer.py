@@ -9,6 +9,7 @@ from typing import Any
 import geopandas as gpd
 import streamlit as st
 
+from water_timeseries.dashboard.html_block import render_html
 from water_timeseries.utils.io import load_vector_dataset
 from water_timeseries.utils.pmtiles_build import POINT_POLY_SWITCH_ZOOM
 from water_timeseries.utils.pmtiles_reader import read_pmtiles_header, read_pmtiles_header_remote
@@ -43,9 +44,7 @@ def _inject_selection_bridge() -> None:
     if hasattr(st, "html"):
         st.html(_SELECTION_BRIDGE_HTML, unsafe_allow_javascript=True)
     else:
-        import streamlit.components.v1 as components
-
-        components.html(_SELECTION_BRIDGE_HTML, height=0)
+        render_html(_SELECTION_BRIDGE_HTML, height=0)
 
 
 def _bounds_center_zoom(gdf: gpd.GeoDataFrame) -> tuple[list[float], float]:
