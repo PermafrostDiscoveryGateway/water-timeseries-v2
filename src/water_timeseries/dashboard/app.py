@@ -8,6 +8,7 @@ from pathlib import Path
 
 from loguru import logger
 
+from water_timeseries.dashboard.html_block import inject_css
 from water_timeseries.dashboard.map_viewer import create_app
 
 _REPO_ROOT = Path(__file__).parent.parent.parent.parent
@@ -239,6 +240,29 @@ def parse_args():
     return parser.parse_args()
 
 
+# Streamlit's own "running" indicator sits in the top-right corner, where it is
+# easy to miss on a wide screen. Pin it to the top centre as a pill, and centre
+# the in-block spinners the same way, so a slow tile load or map rebuild is
+# obvious without hunting for the corner.
+LOADING_CSS = """
+div[data-testid="stStatusWidget"] {
+    position: fixed;
+    top: 4.75rem;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 999999;
+    padding: 0.35rem 0.9rem;
+    background: var(--background-color, #ffffff);
+    border: 1px solid rgba(128, 128, 128, 0.35);
+    border-radius: 999px;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.18);
+}
+div[data-testid="stSpinner"] {
+    justify-content: center;
+}
+"""
+
+
 def main(
     vector_file: str | Path | None = None,
     dw_dataset_file: str | Path | None = None,
@@ -281,6 +305,8 @@ def main(
 
     from water_timeseries.dashboard.modes import MODE_PARAM, apply_mode_override
     from water_timeseries.utils.cli import load_config
+
+    inject_css(LOADING_CSS)
 
     launch_settings = {
         "vector_file": vector_file,

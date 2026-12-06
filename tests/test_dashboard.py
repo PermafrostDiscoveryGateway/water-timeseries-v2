@@ -10,6 +10,31 @@ def test_build_pmtiles_map_returns_folium_map():
     assert any("pmtiles" in str(type(c)).lower() for c in children)
 
 
+def test_inject_css_uses_st_html_and_falls_back(monkeypatch):
+    """A stylesheet goes in through st.html (hoisted to <head>), not the body."""
+    import streamlit as st
+
+    from water_timeseries.dashboard import html_block
+
+    calls: dict = {}
+    monkeypatch.setattr(st, "html", lambda text: calls.setdefault("html", text), raising=False)
+    monkeypatch.setattr(
+        st, "markdown", lambda *args, **kwargs: calls.setdefault("markdown", (args, kwargs)), raising=False
+    )
+
+    html_block.inject_css("body { color: red; }")
+    assert calls["html"] == "<style>body { color: red; }</style>"
+    assert "markdown" not in calls, "st.html must win when the release has it"
+
+    # Older Streamlit: the style element lands in the body instead.
+    monkeypatch.delattr(st, "html", raising=False)
+    calls.clear()
+    html_block.inject_css("body { color: red; }")
+    args, kwargs = calls["markdown"]
+    assert args[0] == "<style>body { color: red; }</style>"
+    assert kwargs["unsafe_allow_html"] is True
+
+
 def test_high_confidence_month_counts_only_counts_level_three():
     """The month radio names the high-confidence shortlist, not every detection.
 
