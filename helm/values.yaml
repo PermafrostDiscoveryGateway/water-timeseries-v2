@@ -34,6 +34,8 @@ dashboard:
   eeSecretName: "lostlakes-ee-sa-secret"
   ## @param dashboard.cartoSecretName Name of the Kubernetes secret containing the CartoDB account key.
   cartoSecretName: "lostlakes-carto-secret"
+  ## @param dashboard.gaMeasurementId Google Analytics 4 measurement ID (e.g. G-ABC123XYZ). Leave empty to disable analytics.
+  gaMeasurementId: ""
   ## @param dashboard.configFile Path inside the container to the dashboard YAML config file (typically in a pvc mount).
   configFile: /data/dashboard-config.yaml
   ## @param dashboard.pmtilesFile Explicit path to a .pmtiles file. If empty, the path is read from configFile.

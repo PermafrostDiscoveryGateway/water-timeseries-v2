@@ -580,6 +580,10 @@ Typical prerequisities for deployment are:
 2. Copy the config file and data files to that PVC volume at the paths set in the config file.
 3. Create or identify the secret containtaing Google Earth Engine service account credentials (e.g., `lostlakes-ee-sa-secret`).
 4. Create or identify the secret containing the CARTODB_KEY environment setting (e.g., `lostlakes-carto-secret`)
+5. Optionally, set `dashboard.gaMeasurementId` to a Google Analytics 4 measurement ID (e.g., `G-ABC123XYZ`)
+   to enable usage analytics. It is passed to the app as the `GA_MEASUREMENT_ID` environment variable; when it
+   is empty or unset (the default), no analytics code is loaded. For example:
+   `helm upgrade --install -n lostlakes lostlakes ./helm --set dashboard.gaMeasurementId=G-ABC123XYZ`
 
 In our typical deployment, the dashboard app is installed or upgraded using helm in the `lostlakes` namespace,
 with the following command, executed from the root of the water-timeseries-v2 repository:

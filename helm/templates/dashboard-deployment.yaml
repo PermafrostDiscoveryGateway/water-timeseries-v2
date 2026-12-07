@@ -73,6 +73,10 @@ spec:
                   name: {{ .Values.dashboard.cartoSecretName }}
                   key: CARTODB_KEY
             {{- end }}
+            {{- if .Values.dashboard.gaMeasurementId }}
+            - name: GA_MEASUREMENT_ID
+              value: {{ .Values.dashboard.gaMeasurementId | quote }}
+            {{- end }}
           volumeMounts:
           {{- if .Values.persistence.enabled }}
             - name: data
