@@ -15,6 +15,7 @@ import streamlit as st
 from loguru import logger
 from streamlit_folium import st_folium
 
+from water_timeseries.dashboard.analytics import render_google_analytics
 from water_timeseries.dashboard.modes import render_mode_switcher
 from water_timeseries.dashboard.share_state import (
     adopt_live_view,
@@ -1320,6 +1321,7 @@ def create_app(
     else:
         dashboard_title = "Lost Lakes"
     st.set_page_config(page_title=dashboard_title, page_icon="🗺️", layout="wide")
+    render_google_analytics()  # no-op unless GA_MEASUREMENT_ID is set
 
     st.title("💧 Lost Lakes: Arctic Lake Drainage Explorer")
 
