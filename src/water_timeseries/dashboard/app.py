@@ -8,6 +8,7 @@ from pathlib import Path
 
 from loguru import logger
 
+from water_timeseries.dashboard.html_block import inject_css
 from water_timeseries.dashboard.map_viewer import create_app
 
 _REPO_ROOT = Path(__file__).parent.parent.parent.parent
@@ -239,6 +240,64 @@ def parse_args():
     return parser.parse_args()
 
 
+# Streamlit's own "running" indicator sits in the top-right corner, where it is
+# easy to miss on a wide screen. Pin it to the top centre as a pill, and centre
+# the in-block spinners the same way, so a slow tile load or map rebuild is
+# obvious without hunting for the corner.
+LOADING_CSS = r"""
+/* Streamlit's running indicator: a centred pill that says what it is doing.
+   The running-figure animation is hidden and replaced by the word, because an
+   anonymous icon in the corner is easy to miss and says nothing. The Stop
+   button stays -- it is the only way to interrupt a hung script -- but muted,
+   so it is available without competing with the status. */
+div[data-testid="stStatusWidget"] {
+    position: fixed;
+    top: 4.75rem;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 999999;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.35rem 0.9rem;
+    background: var(--background-color, #ffffff);
+    border: 1px solid rgba(128, 128, 128, 0.35);
+    border-radius: 999px;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.18);
+    /* Reruns that finish in milliseconds should not flash a status: hold it
+       back ~350 ms, and if the run is over the widget unmounts unseen. */
+    animation: wts-status-in 120ms linear 350ms both;
+}
+@keyframes wts-status-in {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+}
+div[data-testid="stStatusWidget"] [data-testid="stStatusWidgetRunningIcon"] {
+    display: none;
+}
+div[data-testid="stStatusWidget"]::before {
+    content: "⏳ Loading…";
+    font-size: 0.85rem;
+    line-height: 1;
+    color: var(--text-color, #222222);
+    white-space: nowrap;
+}
+div[data-testid="stStatusWidget"] button {
+    font-size: 0.75rem;
+    line-height: 1;
+    opacity: 0.55;
+    min-height: 0;
+    padding: 0 0.35rem;
+}
+div[data-testid="stStatusWidget"] button:hover {
+    opacity: 1;
+}
+div[data-testid="stSpinner"] {
+    justify-content: center;
+}
+"""
+
+
 def main(
     vector_file: str | Path | None = None,
     dw_dataset_file: str | Path | None = None,
@@ -281,6 +340,8 @@ def main(
 
     from water_timeseries.dashboard.modes import MODE_PARAM, apply_mode_override
     from water_timeseries.utils.cli import load_config
+
+    inject_css(LOADING_CSS)
 
     launch_settings = {
         "vector_file": vector_file,

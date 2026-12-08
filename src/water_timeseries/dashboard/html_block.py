@@ -12,6 +12,21 @@ from __future__ import annotations
 import streamlit as st
 
 
+def inject_css(css: str) -> None:
+    """Add a stylesheet to the page without occupying layout space.
+
+    ``st.html`` hoists a ``<style>`` block into the document head, so the styled
+    page looks unchanged; the ``st.markdown`` fallback is for older Streamlit,
+    where the style element stays in the body (invisible, but it does add an
+    empty element).
+    """
+    style = f"<style>{css}</style>"
+    if hasattr(st, "html"):
+        st.html(style)
+        return
+    st.markdown(style, unsafe_allow_html=True)
+
+
 def render_html(html: str, *, height: int) -> None:
     """Show ``html`` in a frame ``height`` pixels tall.
 
