@@ -656,21 +656,6 @@ class MapViewer:
                     ),
                 ).add_to(m)
 
-                # --- ADD THIS BLOCK FOR DRAINED LAKE MARKERS ---
-                drained_markers = folium.FeatureGroup(name="Drained Lake Markers", show=True)
-                for idx, row in drained_gdf.iterrows():
-                    # Calculate centroid for standard geometries (Polygons/MultiPolygons)
-                    centroid = row.geometry.centroid
-
-                    # Optional: Grab the lake ID for the tooltip
-                    lake_id = row.get(self.id_column, "Unknown")
-
-                    folium.CircleMarker(
-                        location=[centroid.y, centroid.x],
-                        icon=folium.Icon(color="red", icon="info-sign"),
-                        tooltip=f"Drained Lake: {lake_id}",
-                    ).add_to(drained_markers)
-                drained_markers.add_to(m)
                 # -----------------------------------------------
 
         # Outline the current selection on top of everything else, so it stays
@@ -1583,6 +1568,25 @@ def create_app(
         sync_flag_param("hide_nodata", not nrt_category_checkboxes["no_data"])
         hidden_nrt_categories = frozenset(cat for cat, shown in nrt_category_checkboxes.items() if not shown)
 
+    # Lake scope for historical mode. Rendered here rather than inside the map
+    # fragment: a fragment may not write widgets to a container outside itself
+    # (Streamlit raises "Fragments cannot write widgets to outside containers"),
+    # and the map fragment is what the toggle re-runs.
+    hide_stable_lakes = False
+    if viz_configuration_name == "drainage_year":
+        # Same idea as the NRT category boxes: the default shows every lake, the
+        # second option leaves only the lakes that carry a break date.
+        lake_scope = st.sidebar.radio(
+            "Lakes",
+            (SHOW_ALL, SHOW_DRAINED),
+            index=0,
+            key="drainage_lake_scope",
+            horizontal=True,
+            help="Show every lake, or only the lakes with a break date.",
+        )
+        hide_stable_lakes = lake_scope == SHOW_DRAINED
+        sync_flag_param("hide_stable", hide_stable_lakes)
+
     # Historical drainage heatmap overlay. NRT mode drives its own month
     # selection (see the drainage-confidence month selector above), so the
     # historical month × year heatmap is deactivated there entirely.
@@ -1718,22 +1722,6 @@ def create_app(
                     overview_center = st.session_state.map_center
                     set_desired_view(overview_center["lat"], overview_center["lon"], 6)
 
-                if viz_configuration_name == "drainage_year":
-                    # Same idea as the NRT category boxes: the default shows every
-                    # lake, the second option leaves only the lakes that carry a
-                    # break date (the overlay's subject) on the map.
-                    scope = st.sidebar.radio(
-                        "Lakes",
-                        (SHOW_ALL, SHOW_DRAINED),
-                        index=0,
-                        key="drainage_lake_scope",
-                        horizontal=True,
-                        help="Show every lake, or only the lakes with a break date.",
-                    )
-                    hide_stable_lakes = scope == SHOW_DRAINED
-                    sync_flag_param("hide_stable", hide_stable_lakes)
-                else:
-                    hide_stable_lakes = False
 
                 viewer = MapViewer(
                     parquet_path=data_path_input,
@@ -1787,10 +1775,18 @@ def create_app(
 
                 return viewer, selected
             except Exception as e:  # noqa: BLE001
+                # Log the traceback: the user only sees the message, and a
+                # one-line error is not enough to find where it came from.
+                logger.exception("Map render failed")
                 st.error(f"Error loading data: {e!s}")
                 return None, None
 
         viewer, _selected = map_viewer_section()
+        if viewer is None:
+            # The fragment already showed the error; without this the caller
+            # failed on the None and replaced it with an unrelated AttributeError
+            # plus "check the file path", which sent readers after the data.
+            return
 
         # Display selected features in sidebar
         st.sidebar.divider()
@@ -2330,6 +2326,7 @@ def create_app(
             ###################### END Yearly thumbnail plotter ############################
 
     except Exception as e:  # noqa: BLE001
+        logger.exception("Dashboard section failed")
         st.error(f"Error loading data: {e!s}")
         st.info("Please check the file path and ensure the parquet file exists.")
 
