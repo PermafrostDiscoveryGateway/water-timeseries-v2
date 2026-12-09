@@ -1568,25 +1568,6 @@ def create_app(
         sync_flag_param("hide_nodata", not nrt_category_checkboxes["no_data"])
         hidden_nrt_categories = frozenset(cat for cat, shown in nrt_category_checkboxes.items() if not shown)
 
-    # Lake scope for historical mode. Rendered here rather than inside the map
-    # fragment: a fragment may not write widgets to a container outside itself
-    # (Streamlit raises "Fragments cannot write widgets to outside containers"),
-    # and the map fragment is what the toggle re-runs.
-    hide_stable_lakes = False
-    if viz_configuration_name == "drainage_year":
-        # Same idea as the NRT category boxes: the default shows every lake, the
-        # second option leaves only the lakes that carry a break date.
-        lake_scope = st.sidebar.radio(
-            "Lakes",
-            (SHOW_ALL, SHOW_DRAINED),
-            index=0,
-            key="drainage_lake_scope",
-            horizontal=True,
-            help="Show every lake, or only the lakes with a break date.",
-        )
-        hide_stable_lakes = lake_scope == SHOW_DRAINED
-        sync_flag_param("hide_stable", hide_stable_lakes)
-
     # Historical drainage heatmap overlay. NRT mode drives its own month
     # selection (see the drainage-confidence month selector above), so the
     # historical month × year heatmap is deactivated there entirely.
@@ -1621,6 +1602,27 @@ def create_app(
         st.session_state["drainage_lake_scope"] = SHOW_DRAINED
     elif drained_just_disabled:
         st.session_state["drainage_lake_scope"] = st.session_state.pop("_lake_scope_before_drained", SHOW_ALL)
+
+    # Lake scope for historical mode. Created HERE, after the heatmap flip above
+    # has written its session state: a widget key cannot be assigned once the
+    # widget exists ("cannot be modified after the widget ... is instantiated"),
+    # and outside the map fragment, because a fragment may not write widgets to a
+    # container outside itself.
+    hide_stable_lakes = False
+    if viz_configuration_name == "drainage_year":
+        # Same idea as the NRT category boxes: the default shows every lake, the
+        # second option leaves only the lakes that carry a break date.
+        lake_scope = st.sidebar.radio(
+            "Lakes",
+            (SHOW_ALL, SHOW_DRAINED),
+            index=0,
+            key="drainage_lake_scope",
+            horizontal=True,
+            help="Show every lake, or only the lakes with a break date.",
+        )
+        hide_stable_lakes = lake_scope == SHOW_DRAINED
+        sync_flag_param("hide_stable", hide_stable_lakes)
+
     drained_breaks = None
     drained_label = None
 
