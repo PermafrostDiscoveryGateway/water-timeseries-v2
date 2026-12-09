@@ -91,6 +91,12 @@ def test_build_pmtiles_map_with_drained_ids():
     for layer_id in ("lakes-fill-drained", "lakes-line-drained"):
         assert layers[layer_id]["filter"] == expected, layer_id
 
+    # Below the switch zoom the same selection is drawn as dots: polygons there
+    # are sub-pixel, and the heatmap click lands on a zoomed-out view.
+    dots = layers["lakes-points-drained"]
+    assert dots["filter"] == expected
+    assert dots["maxzoom"] == layers["lakes-points"]["maxzoom"]
+
 
 def test_resolve_pmtiles_url_passthrough():
     from water_timeseries.map_utils import resolve_pmtiles_url
