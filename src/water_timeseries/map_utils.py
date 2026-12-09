@@ -1198,26 +1198,6 @@ def build_pmtiles_map(
         )
         feature_state.add_to(lake_layer)
 
-    if drained_ids:
-        drained_markers = folium.FeatureGroup(name="Drained Lake Markers", control=True)
-        for gid in drained_ids:
-            lat, lon = pygeohash.decode(gid)
-            marker = folium.CircleMarker(
-                location=[lat, lon],
-                radius=6,
-                color="darkred",
-                fill=True,
-                fill_color="red",
-                fill_opacity=0.6,
-                border_width=0.5,
-                icon=folium.Icon(color="red", icon="tint", prefix="fa"),
-            )
-            marker.add_to(drained_markers)
-
-        drained_markers.add_to(m)
-        ul, lr = drained_markers.get_bounds()
-        print(ul, lr)
-
     folium.LayerControl().add_to(m)
 
     # Injecting the legend
