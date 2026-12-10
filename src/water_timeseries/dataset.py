@@ -348,10 +348,19 @@ class LakeDataset:
         dates = breakpoints if isinstance(breakpoints, list) else [breakpoints]
 
         for date in dates:
+            # An empty or NaT entry is a lake with no break date (stable), not a
+            # malformed value: the table carries `date_break` for every lake and
+            # NaT for the ones that never broke. Skip it and keep looking; a list
+            # of nothing but NaT means "no break", which is what None is for.
+            if date is None or (not isinstance(date, str) and bool(pd.isna(date))):
+                continue
             if isinstance(date, str):
                 return pd.Timestamp(date)
             elif isinstance(date, pd.Timestamp):
                 return date
+
+        if all(date is None or (not isinstance(date, str) and bool(pd.isna(date))) for date in dates):
+            return None
 
         raise ValueError(
             f"Unable to parse the following breakpoint date(s) as a string or Timestamp:\n"

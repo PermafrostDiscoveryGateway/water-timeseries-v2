@@ -74,6 +74,29 @@ class TestDWDatasetPlotting:
         assert isinstance(fig, plt.Figure)
         plt.close(fig)
 
+    def test_plot_timeseries_accepts_nat_break_date(self, dw_test_dataset, tmp_path):
+        """A stable lake's `date_break` is NaT, and that is "no break", not an error.
+
+        The dashboard plots every selected lake and reads its break date from the
+        same table, so a lake that never broke hands the plotter NaT.
+        """
+        import pandas as pd
+
+        ds = DWDataset(dw_test_dataset)
+        geohash = ds.ds.coords["id_geohash"].values[0]
+
+        for breakpoints in (pd.NaT, [pd.NaT]):
+            fig = ds.plot_timeseries(geohash, breakpoints=breakpoints)
+            assert fig is not None
+            plt.close(fig)
+
+    def test_plot_timeseries_still_rejects_a_non_date(self, dw_test_dataset):
+        ds = DWDataset(dw_test_dataset)
+        geohash = ds.ds.coords["id_geohash"].values[0]
+
+        with pytest.raises(ValueError, match="Unable to parse"):
+            ds.plot_timeseries(geohash, breakpoints=42)
+
     def test_dw_plot_timeseries_with_breakpoint_method(self, dw_test_dataset):
         """Test that plot_timeseries works with a BreakpointMethod."""
         ds = DWDataset(dw_test_dataset)
