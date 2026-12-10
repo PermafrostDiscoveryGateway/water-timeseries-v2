@@ -51,6 +51,23 @@ def set_loading_stage(stage: str) -> None:
     inject_css(f'div[data-testid="stStatusWidget"]::before {{ content: {quoted}; }}')
 
 
+def reset_loading_stage() -> None:
+    """Put the generic label back at the start of a run.
+
+    Stage rules are appended to the document head and outlive the run that added
+    them, so a rule from the previous rerun would otherwise win whenever the next
+    run skips that stage (the breaks table and the zarr are cached in session
+    state after the first load -- exactly the "it always says Updating map" case).
+    Injecting the generic label first makes every run start clean; the stages it
+    actually reaches then override it.
+    """
+    import json
+
+    label = "⏳ Loading…"
+    quoted = json.dumps(label, ensure_ascii=False)
+    inject_css(f'div[data-testid="stStatusWidget"]::before {{ content: {quoted}; }}')
+
+
 def render_html(html: str, *, height: int) -> None:
     """Show ``html`` in a frame ``height`` pixels tall.
 

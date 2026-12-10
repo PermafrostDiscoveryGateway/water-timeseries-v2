@@ -16,7 +16,7 @@ from loguru import logger
 from streamlit_folium import st_folium
 
 from water_timeseries.dashboard.analytics import render_google_analytics
-from water_timeseries.dashboard.html_block import set_loading_stage
+from water_timeseries.dashboard.html_block import reset_loading_stage, set_loading_stage
 from water_timeseries.dashboard.modes import render_mode_switcher
 from water_timeseries.dashboard.share_state import (
     adopt_live_view,
@@ -1427,6 +1427,7 @@ def create_app(
 
     # Load pre-computed NRT results (once per session)
     if "precomputed_nrt_counts" not in st.session_state:
+        reset_loading_stage()
         set_loading_stage("Loading breakpoints")
         counts_loaded, breaks_loaded = _load_precomputed_nrt(precomputed_nrt_dir)
         st.session_state.precomputed_nrt_counts = counts_loaded
@@ -1790,14 +1791,10 @@ def create_app(
                     viewer.drained_label = drained_label
                     viewer.show_main_layer = True
 
-                # Render the map INSIDE the fragment. First draw of a session
-                # loads the map's data; every later pass is an update (pan,
-                # zoom, month switch, selection), which is a different wait.
-                if st.session_state.get("_map_rendered_once"):
-                    set_loading_stage("Updating map")
-                else:
-                    set_loading_stage("Loading map data")
-                    st.session_state["_map_rendered_once"] = True
+                # Render the map INSIDE the fragment. The pill's stage is set
+                # by the caller, not here: a fragment's deltas can arrive after
+                # the main body's, so a rule set in here would outlive the
+                # phases that run below it.
                 selected = viewer.render()
 
                 # Mirror the current state params to a cooperating parent page
@@ -1812,6 +1809,13 @@ def create_app(
                 st.error(f"Error loading data: {e!s}")
                 return None, None
 
+        # First draw of a session loads the map's data; every later pass is an
+        # update (pan, zoom, month switch, selection).
+        if st.session_state.get("_map_rendered_once"):
+            set_loading_stage("Updating map")
+        else:
+            set_loading_stage("Loading map data")
+            st.session_state["_map_rendered_once"] = True
         viewer, _selected = map_viewer_section()
         if viewer is None:
             # The fragment already showed the error; without this the caller
