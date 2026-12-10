@@ -906,6 +906,28 @@ def build_pmtiles_map(
                     "line-opacity": line_opacity,
                 },
             },
+            {
+                # Below the switch zoom the drained lakes are sub-pixel, so they
+                # are drawn as red dots from the centroid layer -- the month's
+                # selection has to be visible while zoomed out, which is the view
+                # the heatmap click lands in. This used to be a folium marker per
+                # lake (removed: a CircleMarker carrying an Icon broke
+                # serialization, and one element per drained lake does not scale).
+                "id": "lakes-points-drained",
+                "source": "lakes_pmtiles",
+                "source-layer": drained_point_layer,
+                "type": "circle",
+                "maxzoom": SWITCH_GATE_ZOOM,
+                "filter": drained_filter,
+                "paint": {
+                    "circle-color": "#d73027",
+                    "circle-opacity": circle_opacity,
+                    "circle-radius": DRAINED_POINT_RADIUS,
+                    "circle-stroke-color": CENTROID_RING_COLOR,
+                    "circle-stroke-opacity": circle_opacity,
+                    "circle-stroke-width": DRAINED_POINT_STROKE_WIDTH,
+                },
+            },
         ]
 
     # The selected lake is outlined on top of everything else. Its own filter
@@ -1197,26 +1219,6 @@ def build_pmtiles_map(
             source_layer=source_layer,
         )
         feature_state.add_to(lake_layer)
-
-    if drained_ids:
-        drained_markers = folium.FeatureGroup(name="Drained Lake Markers", control=True)
-        for gid in drained_ids:
-            lat, lon = pygeohash.decode(gid)
-            marker = folium.CircleMarker(
-                location=[lat, lon],
-                radius=6,
-                color="darkred",
-                fill=True,
-                fill_color="red",
-                fill_opacity=0.6,
-                border_width=0.5,
-                icon=folium.Icon(color="red", icon="tint", prefix="fa"),
-            )
-            marker.add_to(drained_markers)
-
-        drained_markers.add_to(m)
-        ul, lr = drained_markers.get_bounds()
-        print(ul, lr)
 
     folium.LayerControl().add_to(m)
 

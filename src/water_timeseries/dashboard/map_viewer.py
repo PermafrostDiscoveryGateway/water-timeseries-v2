@@ -72,6 +72,11 @@ _ee_project = os.environ.get("EE_PROJECT") or None
 SHOW_ALL = "Show all"
 SHOW_DRAINED = "Show drained only"
 
+# Zoom the map returns to when the selected month changes: far enough out to see
+# the region's drained lakes as a whole, which is the question a month change
+# asks ("what happened that month?"), not the lake that was open before.
+REGIONAL_OVERVIEW_ZOOM = 6
+
 def _init_ee() -> None:
     try:
         env_token = os.environ.get("EARTHENGINE_TOKEN")
@@ -656,21 +661,6 @@ class MapViewer:
                     ),
                 ).add_to(m)
 
-                # --- ADD THIS BLOCK FOR DRAINED LAKE MARKERS ---
-                drained_markers = folium.FeatureGroup(name="Drained Lake Markers", show=True)
-                for idx, row in drained_gdf.iterrows():
-                    # Calculate centroid for standard geometries (Polygons/MultiPolygons)
-                    centroid = row.geometry.centroid
-
-                    # Optional: Grab the lake ID for the tooltip
-                    lake_id = row.get(self.id_column, "Unknown")
-
-                    folium.CircleMarker(
-                        location=[centroid.y, centroid.x],
-                        icon=folium.Icon(color="red", icon="info-sign"),
-                        tooltip=f"Drained Lake: {lake_id}",
-                    ).add_to(drained_markers)
-                drained_markers.add_to(m)
                 # -----------------------------------------------
 
         # Outline the current selection on top of everything else, so it stays
@@ -1617,6 +1607,27 @@ def create_app(
         st.session_state["drainage_lake_scope"] = SHOW_DRAINED
     elif drained_just_disabled:
         st.session_state["drainage_lake_scope"] = st.session_state.pop("_lake_scope_before_drained", SHOW_ALL)
+
+    # Lake scope for historical mode. Created HERE, after the heatmap flip above
+    # has written its session state: a widget key cannot be assigned once the
+    # widget exists ("cannot be modified after the widget ... is instantiated"),
+    # and outside the map fragment, because a fragment may not write widgets to a
+    # container outside itself.
+    hide_stable_lakes = False
+    if viz_configuration_name == "drainage_year":
+        # Same idea as the NRT category boxes: the default shows every lake, the
+        # second option leaves only the lakes that carry a break date.
+        lake_scope = st.sidebar.radio(
+            "Lakes",
+            (SHOW_ALL, SHOW_DRAINED),
+            index=0,
+            key="drainage_lake_scope",
+            horizontal=True,
+            help="Show every lake, or only the lakes with a break date.",
+        )
+        hide_stable_lakes = lake_scope == SHOW_DRAINED
+        sync_flag_param("hide_stable", hide_stable_lakes)
+
     drained_breaks = None
     drained_label = None
 
@@ -1676,6 +1687,23 @@ def create_app(
 
                 selected_analysis_month = heatmap_pick
 
+                # A different month is a different question. The open lake's
+                # panel belongs to the month it was clicked in, and its 12-zoom
+                # close-up hides the region the new month is about -- so clear
+                # the selection and pull the view back out. `set_desired_view`
+                # writes the construction keys, which the map below reads.
+                previous_month = st.session_state.get("_prev_drainage_month")
+                if selected_analysis_month and previous_month and selected_analysis_month != previous_month:
+                    logger.info(
+                        f"Drainage month changed {previous_month} -> {selected_analysis_month}: "
+                        "clearing the selection and zooming out"
+                    )
+                    st.session_state["selected_geohash"] = None
+                    st.query_params.pop("selected_lake", None)
+                    center = st.session_state.get("map_center") or {"lat": 66.5, "lon": -164.1}
+                    set_desired_view(center["lat"], center["lon"], REGIONAL_OVERVIEW_ZOOM)
+                st.session_state["_prev_drainage_month"] = selected_analysis_month
+
                 # Keep the shareable month param in sync with the selected month
                 if selected_analysis_month:
                     if st.query_params.get("month") != selected_analysis_month:
@@ -1690,8 +1718,6 @@ def create_app(
                         drained_breaks = (
                             month_slice.set_index("id_geohash") if "id_geohash" in month_slice.columns else month_slice
                         )
-                        # st.session_state.selected_geohash = None
-                        # st.session_state.zoom_level = 6
                     else:
                         pass  # caption shown via annotated label above
                 else:
@@ -1718,22 +1744,6 @@ def create_app(
                     overview_center = st.session_state.map_center
                     set_desired_view(overview_center["lat"], overview_center["lon"], 6)
 
-                if viz_configuration_name == "drainage_year":
-                    # Same idea as the NRT category boxes: the default shows every
-                    # lake, the second option leaves only the lakes that carry a
-                    # break date (the overlay's subject) on the map.
-                    scope = st.sidebar.radio(
-                        "Lakes",
-                        (SHOW_ALL, SHOW_DRAINED),
-                        index=0,
-                        key="drainage_lake_scope",
-                        horizontal=True,
-                        help="Show every lake, or only the lakes with a break date.",
-                    )
-                    hide_stable_lakes = scope == SHOW_DRAINED
-                    sync_flag_param("hide_stable", hide_stable_lakes)
-                else:
-                    hide_stable_lakes = False
 
                 viewer = MapViewer(
                     parquet_path=data_path_input,
@@ -1787,10 +1797,18 @@ def create_app(
 
                 return viewer, selected
             except Exception as e:  # noqa: BLE001
+                # Log the traceback: the user only sees the message, and a
+                # one-line error is not enough to find where it came from.
+                logger.exception("Map render failed")
                 st.error(f"Error loading data: {e!s}")
                 return None, None
 
         viewer, _selected = map_viewer_section()
+        if viewer is None:
+            # The fragment already showed the error; without this the caller
+            # failed on the None and replaced it with an unrelated AttributeError
+            # plus "check the file path", which sent readers after the data.
+            return
 
         # Display selected features in sidebar
         st.sidebar.divider()
@@ -2330,6 +2348,7 @@ def create_app(
             ###################### END Yearly thumbnail plotter ############################
 
     except Exception as e:  # noqa: BLE001
+        logger.exception("Dashboard section failed")
         st.error(f"Error loading data: {e!s}")
         st.info("Please check the file path and ensure the parquet file exists.")
 

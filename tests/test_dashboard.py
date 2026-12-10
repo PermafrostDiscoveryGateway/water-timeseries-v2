@@ -62,44 +62,40 @@ def test_high_confidence_month_counts_only_counts_level_three():
 
 
 def test_build_pmtiles_map_with_drained_ids():
+    """The drained ids ride on the overlay layers' filter, not a match expression.
+
+    Carting the id list inside four ``["match", …]`` paint expressions serialized
+    it four times into the page; the layers below carry one filter each instead.
+    The markers that used to be added here are gone -- they were one
+    ``CircleMarker`` per drained lake (up to ~60k) carrying a ``folium.Icon``,
+    which is not a CircleMarker option and made the map fail to serialize.
+    """
     import folium
 
     from water_timeseries.map_utils import build_pmtiles_map
 
-    drained_ids = ["geohash1", "geohash2"]
-    m = build_pmtiles_map("https://example.com/lakes.pmtiles", drained_ids=drained_ids)
+    drained_ids = ["b7g4rf3n3x43", "b7g6d4zhynr0"]
+    m = build_pmtiles_map("https://example.com/lakes.pmtiles", viz_configuration_name="drainage_year", drained_ids=drained_ids)
+
     assert isinstance(m, folium.Map)
-    children = list(m._children.values())
+    # No per-lake marker group: the overlay layers draw the drained lakes.
+    assert not [c for c in m._children.values() if isinstance(c, folium.FeatureGroup)]
 
-    # Find the PMTilesMapLibreLayer child
-    lake_layer = None
-    for c in children:
-        if "pmtiles" in str(type(c)).lower():
-            lake_layer = c
-            break
+    lake_layer = next(c for c in m._children.values() if "pmtiles" in str(type(c)).lower())
+    layers = {layer["id"]: layer for layer in lake_layer.style["layers"]}
 
-    assert lake_layer is not None
-    # Let's inspect the style passed to PMTilesMapLibreLayer
-    style = getattr(lake_layer, "style", None)
-    assert style is not None
-    assert "layers" in style
+    # The base layers paint a constant colour...
+    assert isinstance(layers["lakes-fill"]["paint"]["fill-color"], str)
+    # ...and the drained lakes come from their own layers, filtered by id.
+    expected = ["in", ["get", "id_geohash"], ["literal", drained_ids]]
+    for layer_id in ("lakes-fill-drained", "lakes-line-drained"):
+        assert layers[layer_id]["filter"] == expected, layer_id
 
-    fill_layer = next(lyr for lyr in style["layers"] if lyr["id"] == "lakes-fill")
-    line_layer = next(lyr for lyr in style["layers"] if lyr["id"] == "lakes-line")
-
-    # Check that fill-color is a match expression with drained_ids
-    fill_color = fill_layer["paint"]["fill-color"]
-    assert fill_color[0] == "match"
-    assert fill_color[1] == ["get", "id_geohash"]
-    assert fill_color[2] == drained_ids
-    assert fill_color[3] == "#d73027"
-
-    # Check that line-color is a match expression with drained_ids
-    line_color = line_layer["paint"]["line-color"]
-    assert line_color[0] == "match"
-    assert line_color[1] == ["get", "id_geohash"]
-    assert line_color[2] == drained_ids
-    assert line_color[3] == "#7f0000"
+    # Below the switch zoom the same selection is drawn as dots: polygons there
+    # are sub-pixel, and the heatmap click lands on a zoomed-out view.
+    dots = layers["lakes-points-drained"]
+    assert dots["filter"] == expected
+    assert dots["maxzoom"] == layers["lakes-points"]["maxzoom"]
 
 
 def test_resolve_pmtiles_url_passthrough():
