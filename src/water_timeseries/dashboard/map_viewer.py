@@ -2104,6 +2104,7 @@ def create_app(
                         ts_col1, ts_col2 = panel_columns[0], panel_columns[1]
 
                     # Plot Dynamic World time series in first column
+                    set_loading_stage("Loading time-series")
                     with ts_col1, st.spinner("Loading time-series…"):
                         # st.subheader("Dynamic World", help=dw_tooltip_info)
                         plot_time_series_data(
@@ -2201,6 +2202,7 @@ def create_app(
                         for d in viz_dates
                     )
 
+                    set_loading_stage("Loading image previews")
                     with st.spinner(spinner_text):
                         # pull ds via xee
                         logger.info(f"Collecting Satellite image previews for dates: {viz_date_strs}")
@@ -2307,6 +2309,7 @@ def create_app(
 
                 # ── Fetch + render ────────────────────────────────────────────
                 fig = None
+                set_loading_stage("Loading image thumbnails")
                 with st.spinner(
                     f"Loading image thumbnails… {len(selected_years)} year(s), May–Oct each, "
                     "~10 seconds per year."
