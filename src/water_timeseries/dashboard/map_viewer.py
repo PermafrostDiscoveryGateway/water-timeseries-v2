@@ -72,6 +72,11 @@ _ee_project = os.environ.get("EE_PROJECT") or None
 SHOW_ALL = "Show all"
 SHOW_DRAINED = "Show drained only"
 
+# Zoom the map returns to when the selected month changes: far enough out to see
+# the region's drained lakes as a whole, which is the question a month change
+# asks ("what happened that month?"), not the lake that was open before.
+REGIONAL_OVERVIEW_ZOOM = 6
+
 def _init_ee() -> None:
     try:
         env_token = os.environ.get("EARTHENGINE_TOKEN")
@@ -1682,6 +1687,23 @@ def create_app(
 
                 selected_analysis_month = heatmap_pick
 
+                # A different month is a different question. The open lake's
+                # panel belongs to the month it was clicked in, and its 12-zoom
+                # close-up hides the region the new month is about -- so clear
+                # the selection and pull the view back out. `set_desired_view`
+                # writes the construction keys, which the map below reads.
+                previous_month = st.session_state.get("_prev_drainage_month")
+                if selected_analysis_month and previous_month and selected_analysis_month != previous_month:
+                    logger.info(
+                        f"Drainage month changed {previous_month} -> {selected_analysis_month}: "
+                        "clearing the selection and zooming out"
+                    )
+                    st.session_state["selected_geohash"] = None
+                    st.query_params.pop("selected_lake", None)
+                    center = st.session_state.get("map_center") or {"lat": 66.5, "lon": -164.1}
+                    set_desired_view(center["lat"], center["lon"], REGIONAL_OVERVIEW_ZOOM)
+                st.session_state["_prev_drainage_month"] = selected_analysis_month
+
                 # Keep the shareable month param in sync with the selected month
                 if selected_analysis_month:
                     if st.query_params.get("month") != selected_analysis_month:
@@ -1696,8 +1718,6 @@ def create_app(
                         drained_breaks = (
                             month_slice.set_index("id_geohash") if "id_geohash" in month_slice.columns else month_slice
                         )
-                        # st.session_state.selected_geohash = None
-                        # st.session_state.zoom_level = 6
                     else:
                         pass  # caption shown via annotated label above
                 else:
