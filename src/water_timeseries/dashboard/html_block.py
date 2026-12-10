@@ -27,6 +27,47 @@ def inject_css(css: str) -> None:
     st.markdown(style, unsafe_allow_html=True)
 
 
+def set_loading_stage(stage: str) -> None:
+    """Say what the running pill is doing, for the rest of this script run.
+
+    The pill's text comes from CSS (``::before``), so a stage is one more rule for
+    the same pseudo-element: same specificity, later in the document, so it wins.
+    Streamlit streams elements as a run produces them, so the label changes while
+    the work happens rather than only at the end.
+
+    A stage is a courtesy, not a contract: a run that never reaches one keeps the
+    generic "⏳ Loading…" from ``LOADING_CSS``.
+
+    Args:
+        stage: Short phrase without punctuation, e.g. ``"Loading time series"``;
+            an ellipsis is appended.
+    """
+    import json
+
+    label = f"\u23f3 {stage}\u2026"
+    # ensure_ascii=False: CSS does not understand JSON's \uXXXX escapes, and the
+    # label carries an emoji.
+    quoted = json.dumps(label, ensure_ascii=False)
+    inject_css(f'div[data-testid="stStatusWidget"]::before {{ content: {quoted}; }}')
+
+
+def reset_loading_stage() -> None:
+    """Put the generic label back at the start of a run.
+
+    Stage rules are appended to the document head and outlive the run that added
+    them, so a rule from the previous rerun would otherwise win whenever the next
+    run skips that stage (the breaks table and the zarr are cached in session
+    state after the first load -- exactly the "it always says Updating map" case).
+    Injecting the generic label first makes every run start clean; the stages it
+    actually reaches then override it.
+    """
+    import json
+
+    label = "⏳ Loading…"
+    quoted = json.dumps(label, ensure_ascii=False)
+    inject_css(f'div[data-testid="stStatusWidget"]::before {{ content: {quoted}; }}')
+
+
 def render_html(html: str, *, height: int) -> None:
     """Show ``html`` in a frame ``height`` pixels tall.
 

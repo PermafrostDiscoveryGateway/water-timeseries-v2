@@ -16,6 +16,7 @@ from loguru import logger
 from streamlit_folium import st_folium
 
 from water_timeseries.dashboard.analytics import render_google_analytics
+from water_timeseries.dashboard.html_block import reset_loading_stage, set_loading_stage
 from water_timeseries.dashboard.modes import render_mode_switcher
 from water_timeseries.dashboard.share_state import (
     adopt_live_view,
@@ -1426,6 +1427,8 @@ def create_app(
 
     # Load pre-computed NRT results (once per session)
     if "precomputed_nrt_counts" not in st.session_state:
+        reset_loading_stage()
+        set_loading_stage("Loading breakpoints")
         counts_loaded, breaks_loaded = _load_precomputed_nrt(precomputed_nrt_dir)
         st.session_state.precomputed_nrt_counts = counts_loaded
         st.session_state.precomputed_nrt_breaks = breaks_loaded
@@ -1788,7 +1791,10 @@ def create_app(
                     viewer.drained_label = drained_label
                     viewer.show_main_layer = True
 
-                # Render the map INSIDE the fragment
+                # Render the map INSIDE the fragment. The pill's stage is set
+                # by the caller, not here: a fragment's deltas can arrive after
+                # the main body's, so a rule set in here would outlive the
+                # phases that run below it.
                 selected = viewer.render()
 
                 # Mirror the current state params to a cooperating parent page
@@ -1803,6 +1809,13 @@ def create_app(
                 st.error(f"Error loading data: {e!s}")
                 return None, None
 
+        # First draw of a session loads the map's data; every later pass is an
+        # update (pan, zoom, month switch, selection).
+        if st.session_state.get("_map_rendered_once"):
+            set_loading_stage("Updating map")
+        else:
+            set_loading_stage("Loading map data")
+            st.session_state["_map_rendered_once"] = True
         viewer, _selected = map_viewer_section()
         if viewer is None:
             # The fragment already showed the error; without this the caller
@@ -1922,6 +1935,7 @@ def create_app(
             else:
                 logger.info(f"Lake {current} is not available from the Dynamic World database file")
                 # elif dw_dataset is None and st.session_state.dw_dataset_raw is None:
+                set_loading_stage("Loading time-series")
                 dw_dataset, success = load_dataset("dw", zarr_path_input, st.session_state.downloaded_dsdw)
 
             if success and dw_dataset is not None:
@@ -1937,6 +1951,7 @@ def create_app(
                 else:
                     logger.info(f"Lake {current} is not available from the JRC database file")
                     # elif jrc_dataset is None and st.session_state.jrc_dataset_raw is None:
+                    set_loading_stage("Loading time-series")
                     jrc_dataset, success = load_dataset("jrc", zarr_path_jrc_input, st.session_state.downloaded_dsjrc)
 
                 if success and jrc_dataset is not None:
@@ -2093,7 +2108,8 @@ def create_app(
                         ts_col1, ts_col2 = panel_columns[0], panel_columns[1]
 
                     # Plot Dynamic World time series in first column
-                    with ts_col1:
+                    set_loading_stage("Loading time-series")
+                    with ts_col1, st.spinner("Loading time-series…"):
                         # st.subheader("Dynamic World", help=dw_tooltip_info)
                         plot_time_series_data(
                             st.session_state.dw_dataset,
@@ -2109,7 +2125,7 @@ def create_app(
                     # Plot JRC time series in second column if available
                     if not st.session_state.disable_jrc:
                         if st.session_state.jrc_dataset is not None and id_available_jrc:
-                            with ts_col2:
+                            with ts_col2, st.spinner("Loading time-series…"):
                                 st.subheader("JRC")
                                 plot_time_series_data(
                                     st.session_state.jrc_dataset,
@@ -2159,21 +2175,21 @@ def create_app(
                             logger.info(f"No break available for lake {current}!")
                             viz_dates = [datetime(2017, 7, 1, tzinfo=UTC), today]
                             spinner_text = (
-                                "Pulling satellite 2017 + latest satellite image... This may take a few seconds."
+                                "Loading image previews… 2017 + the latest scene, a few seconds each."
                             )
                         else:
                             post_break = local_gdf.iloc[0]["date_break"].to_pydatetime() + timedelta(days=30)
                             # break date (start of month after break)
                             pre_break = post_break - timedelta(days=366)  # one year before
                             logger.info(f"Using break date for lake {current}: {local_gdf.iloc[0]['date_break']}")
-                            spinner_text = "Pulling satellite image closest to the break + one year before... This may take a few seconds."
+                            spinner_text = (
+                                "Loading image previews… closest to the break + one year before, a few seconds each."
+                            )
                             viz_dates = [pre_break, post_break, today]
 
                     else:
                         one_year_ago = today - timedelta(days=366)
-                        spinner_text = (
-                            "Pulling most recent satellite image + one year ago... This may take a few seconds."
-                        )
+                        spinner_text = "Loading image previews… the latest scene + one year ago, a few seconds each."
                         viz_dates = [one_year_ago, today]
 
                     # Day-precision strings keep the Streamlit cache keys stable across
@@ -2190,6 +2206,7 @@ def create_app(
                         for d in viz_dates
                     )
 
+                    set_loading_stage("Loading image previews")
                     with st.spinner(spinner_text):
                         # pull ds via xee
                         logger.info(f"Collecting Satellite image previews for dates: {viz_date_strs}")
@@ -2296,9 +2313,10 @@ def create_app(
 
                 # ── Fetch + render ────────────────────────────────────────────
                 fig = None
+                set_loading_stage("Loading image thumbnails")
                 with st.spinner(
-                    f"Pulling satellite thumbnails for {len(selected_years)} year(s) "
-                    "(May–Oct each)… This may take around 10 seconds per year."
+                    f"Loading image thumbnails… {len(selected_years)} year(s), May–Oct each, "
+                    "~10 seconds per year."
                 ):
                     lake_gdf = load_lake_polygon_cached(data_path_input, current)
                     if lake_gdf.empty:

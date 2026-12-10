@@ -10,6 +10,20 @@ def test_build_pmtiles_map_returns_folium_map():
     assert any("pmtiles" in str(type(c)).lower() for c in children)
 
 
+def test_set_loading_stage_replaces_the_pill_label(monkeypatch):
+    """The stage is one more ::before rule, so it overrides the generic label."""
+    from water_timeseries.dashboard import html_block
+
+    css: list[str] = []
+    monkeypatch.setattr(html_block, "inject_css", css.append)
+
+    html_block.set_loading_stage("Loading time series")
+
+    assert len(css) == 1
+    assert 'div[data-testid="stStatusWidget"]::before' in css[0]
+    assert "\u23f3 Loading time series\u2026" in css[0]
+
+
 def test_inject_css_uses_st_html_and_falls_back(monkeypatch):
     """A stylesheet goes in through st.html (hoisted to <head>), not the body."""
     import streamlit as st
