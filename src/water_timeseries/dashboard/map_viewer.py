@@ -1791,7 +1791,7 @@ def create_app(
                     viewer.show_main_layer = True
 
                 # Render the map INSIDE the fragment
-                set_loading_stage("Loading map")
+                set_loading_stage("Updating Map")
                 selected = viewer.render()
 
                 # Mirror the current state params to a cooperating parent page
@@ -1925,7 +1925,7 @@ def create_app(
             else:
                 logger.info(f"Lake {current} is not available from the Dynamic World database file")
                 # elif dw_dataset is None and st.session_state.dw_dataset_raw is None:
-                set_loading_stage("Loading time series")
+                set_loading_stage("Loading time-series")
                 dw_dataset, success = load_dataset("dw", zarr_path_input, st.session_state.downloaded_dsdw)
 
             if success and dw_dataset is not None:
@@ -1941,7 +1941,7 @@ def create_app(
                 else:
                     logger.info(f"Lake {current} is not available from the JRC database file")
                     # elif jrc_dataset is None and st.session_state.jrc_dataset_raw is None:
-                    set_loading_stage("Loading time series")
+                    set_loading_stage("Loading time-series")
                     jrc_dataset, success = load_dataset("jrc", zarr_path_jrc_input, st.session_state.downloaded_dsjrc)
 
                 if success and jrc_dataset is not None:
@@ -2098,7 +2098,7 @@ def create_app(
                         ts_col1, ts_col2 = panel_columns[0], panel_columns[1]
 
                     # Plot Dynamic World time series in first column
-                    with ts_col1, st.spinner("Loading time series…"):
+                    with ts_col1, st.spinner("Loading time-series…"):
                         # st.subheader("Dynamic World", help=dw_tooltip_info)
                         plot_time_series_data(
                             st.session_state.dw_dataset,
@@ -2114,7 +2114,7 @@ def create_app(
                     # Plot JRC time series in second column if available
                     if not st.session_state.disable_jrc:
                         if st.session_state.jrc_dataset is not None and id_available_jrc:
-                            with ts_col2, st.spinner("Loading time series…"):
+                            with ts_col2, st.spinner("Loading time-series…"):
                                 st.subheader("JRC")
                                 plot_time_series_data(
                                     st.session_state.jrc_dataset,
