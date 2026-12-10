@@ -1790,8 +1790,14 @@ def create_app(
                     viewer.drained_label = drained_label
                     viewer.show_main_layer = True
 
-                # Render the map INSIDE the fragment
-                set_loading_stage("Updating Map")
+                # Render the map INSIDE the fragment. First draw of a session
+                # loads the map's data; every later pass is an update (pan,
+                # zoom, month switch, selection), which is a different wait.
+                if st.session_state.get("_map_rendered_once"):
+                    set_loading_stage("Updating map")
+                else:
+                    set_loading_stage("Loading map data")
+                    st.session_state["_map_rendered_once"] = True
                 selected = viewer.render()
 
                 # Mirror the current state params to a cooperating parent page
