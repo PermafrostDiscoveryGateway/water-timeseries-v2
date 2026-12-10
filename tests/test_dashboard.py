@@ -35,6 +35,34 @@ def test_inject_css_uses_st_html_and_falls_back(monkeypatch):
     assert kwargs["unsafe_allow_html"] is True
 
 
+def test_dataset_availability_uses_the_index_not_the_id_list(dw_test_dataset):
+    """Membership must not materialise the 4 M-id list: the coordinate index answers it.
+
+    `id in dataset.object_ids_` builds the whole list (~1.2 s and a few hundred MB
+    on the pan-Arctic store) and then scans it, and the dashboard runs the check
+    for two datasets on every rerun.
+    """
+    from water_timeseries.dataset import DWDataset
+    from water_timeseries.utils.dashboard import check_dataset_availability, check_dataset_availability_ds_raw
+
+    ds = DWDataset(dw_test_dataset)
+    present = str(dw_test_dataset.id_geohash.values[0])
+
+    assert check_dataset_availability(ds, present) is True
+    assert check_dataset_availability(ds, "zzzzzzzzzzzz") is False
+    assert check_dataset_availability_ds_raw(dw_test_dataset, present) is True
+    assert check_dataset_availability_ds_raw(dw_test_dataset, "zzzzzzzzzzzz") is False
+    assert check_dataset_availability(None, present) is False
+
+    # has_object short-circuits through the index, so the id list is never built.
+    assert ds.__dict__.get("_object_ids_cache") is None, "has_object built the full id list"
+
+    # ...and when something does ask for it, it is built once.
+    first = ds.object_ids_
+    assert ds.object_ids_ is first
+    assert len(first) == len(dw_test_dataset.id_geohash)
+
+
 def test_high_confidence_month_counts_only_counts_level_three():
     """The month radio names the high-confidence shortlist, not every detection.
 
