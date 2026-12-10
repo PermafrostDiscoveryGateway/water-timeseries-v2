@@ -96,16 +96,28 @@ def load_dataset(
 
 
 def check_dataset_availability(dataset: DWDataset | JRCDataset | None, id_geohash: str) -> bool:
-    """Check if the specific ID is available in the dataset."""
+    """Check if the specific ID is available in the dataset.
+
+    Goes through ``has_object`` rather than ``id in dataset.object_ids_``: that
+    list holds every id (4 M on the pan-Arctic store), so building and scanning
+    it costs seconds, and this runs on every rerun for two datasets.
+    """
     if dataset is None:
         return False
-    return id_geohash in dataset.object_ids_
+    return dataset.has_object(id_geohash)
 
 
 def check_dataset_availability_ds_raw(dataset: xr.Dataset, id_geohash: str) -> bool:
-    """Check if the specific ID is available in the dataset."""
+    """Check if the specific ID is available in a raw xarray dataset.
+
+    Same reason as above: the coordinate's index answers membership in O(1),
+    while ``id in dataset.id_geohash`` compares against all 4 M values (~0.4 s).
+    """
     if dataset is None:
         return False
+    index = dataset.indexes.get("id_geohash")
+    if index is not None:
+        return id_geohash in index
     return id_geohash in dataset.id_geohash
 
 
