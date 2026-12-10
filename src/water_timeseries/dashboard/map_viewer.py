@@ -2072,6 +2072,10 @@ def create_app(
                     # add breakpoint to plot if applicable
                     if "date_break" in local_gdf.columns and not local_gdf.empty:
                         break_date = local_gdf.iloc[0]["date_break"]
+                        # Every lake carries the column; a stable one carries NaT.
+                        # Passing that on makes the plotter try to parse NaT.
+                        if pd.isna(break_date):
+                            break_date = None
                         logger.info(f"Adding break date to time series plot: {break_date}")
                     else:
                         break_date = None
