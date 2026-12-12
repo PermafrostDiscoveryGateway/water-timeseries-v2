@@ -1238,7 +1238,7 @@ def _load_precomputed_nrt_raw(
     return counts_df, breaks_df
 
 
-@st.cache_resource(show_spinner=False)
+@st.cache_resource(show_spinner=False, ttl=3600)
 def _load_precomputed_nrt(
     precomputed_nrt_dir: Path | str | None,
 ) -> tuple[pd.DataFrame | None, pd.DataFrame | None]:
@@ -1254,7 +1254,8 @@ def _load_precomputed_nrt(
       ``drained_mask`` pass over those rows happens once, not once per rerun.
 
     ``_read_breaks_parquet`` prunes the columns as it reads; see
-    :data:`NRT_BREAKS_COLUMNS`.
+    :data:`NRT_BREAKS_COLUMNS`. The one-hour TTL bounds the staleness: a newly
+    aggregated month appears without a restart, at the price of one 0.8 s re-read.
     """
     counts_df, breaks_df = _load_precomputed_nrt_raw(precomputed_nrt_dir)
 
