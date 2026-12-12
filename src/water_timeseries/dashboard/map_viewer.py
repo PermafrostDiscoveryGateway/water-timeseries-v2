@@ -1065,7 +1065,41 @@ def _render_drain_heatmap(
                 st.rerun()
 
 
-def _load_precomputed_nrt(
+# Columns the dashboard reads off the monthly breaks table. The file carries 27,
+# including the WKB geometry (geometry comes from the lake table, never from here)
+# and nine `water_*` series the monthly tilesets bake; these five are what the
+# views themselves touch. Reading five columns instead of 27 is most of the load.
+NRT_BREAKS_COLUMNS: tuple[str, ...] = (
+    "id_geohash",
+    "date",
+    "analysis_month",
+    "drainage_confidence",
+    "water_residual",
+)
+
+
+def _read_breaks_parquet(source: str | Path) -> pd.DataFrame:
+    """Read the monthly breaks table, pruned to :data:`NRT_BREAKS_COLUMNS`.
+
+    Falls back to a full read when the file does not carry one of the columns
+    (an older export, or a per-month table with a different schema) -- pandas
+    raises ``ValueError`` for an unknown column name.
+    """
+    import pyarrow.parquet as pq
+
+    from water_timeseries.utils.io import is_remote_path
+
+    kwargs: dict = {}
+    if not is_remote_path(str(source)):
+        names = pq.ParquetFile(source).schema_arrow.names
+        kwargs["columns"] = [c for c in NRT_BREAKS_COLUMNS if c in names]
+    try:
+        return pd.read_parquet(source, **kwargs)
+    except ValueError:
+        return pd.read_parquet(source)
+
+
+def _load_precomputed_nrt_raw(
     precomputed_nrt_dir: Path | str | None,
 ) -> tuple[pd.DataFrame | None, pd.DataFrame | None]:
     """Load pre-computed NRT monthly results from *precomputed_nrt_dir*.
@@ -1090,7 +1124,7 @@ def _load_precomputed_nrt(
     if path_str.endswith(".parquet"):
         try:
             logger.info(f"Loading single pre-computed breaks file from {path_str}")
-            breaks_df = pd.read_parquet(path_str)
+            breaks_df = _read_breaks_parquet(path_str)
 
             # Ensure "analysis_month" column exists if missing
             if "analysis_month" not in breaks_df.columns:
@@ -1130,7 +1164,7 @@ def _load_precomputed_nrt(
 
             fs_breaks, breaks_path_fs = fsspec.core.url_to_fs(breaks_url)
             if fs_breaks.exists(breaks_path_fs):
-                breaks_df = pd.read_parquet(breaks_url)
+                breaks_df = _read_breaks_parquet(breaks_url)
 
             if breaks_df is None:
                 # Try to list files in directory
@@ -1151,7 +1185,7 @@ def _load_precomputed_nrt(
                     dfs = []
                     for file_path in monthly_files:
                         try:
-                            df = pd.read_parquet(file_path)
+                            df = _read_breaks_parquet(file_path)
                             if not df.empty:
                                 dfs.append(df)
                         except (OSError, ValueError) as e:
@@ -1169,7 +1203,7 @@ def _load_precomputed_nrt(
             counts_df = pd.read_parquet(counts_path)
 
         if breaks_path.exists():
-            breaks_df = pd.read_parquet(breaks_path)
+            breaks_df = _read_breaks_parquet(breaks_path)
 
         if breaks_df is None:
             monthly_files = sorted(nrt_dir.glob("nrt_*_drain_breaks.parquet"))
@@ -1178,7 +1212,7 @@ def _load_precomputed_nrt(
                 dfs = []
                 for file_path in monthly_files:
                     try:
-                        df = pd.read_parquet(file_path)
+                        df = _read_breaks_parquet(file_path)
                         if not df.empty:
                             dfs.append(df)
                     except (OSError, ValueError) as e:
@@ -1200,6 +1234,35 @@ def _load_precomputed_nrt(
 
         if "analysis_month" in breaks_df.columns:
             counts_df = breaks_df.groupby("analysis_month").size().reset_index(name="drained_lake_count")
+
+    return counts_df, breaks_df
+
+
+@st.cache_resource(show_spinner=False)
+def _load_precomputed_nrt(
+    precomputed_nrt_dir: Path | str | None,
+) -> tuple[pd.DataFrame | None, pd.DataFrame | None]:
+    """The dashboard's pre-computed NRT tables, loaded once per process.
+
+    Two savings over loading them per session:
+
+    * ``st.cache_resource`` keeps the frames for the life of the process, so a new
+      tab, a reconnect or a Streamlit session timeout does not re-read 1.6 GB.
+      Deliberately not ``st.cache_data``: that returns a copy on every call, and
+      copying 2.5 M rows per rerun would trade a load for a memcpy.
+    * the detection filter runs here rather than in ``create_app``, so the
+      ``drained_mask`` pass over those rows happens once, not once per rerun.
+
+    ``_read_breaks_parquet`` prunes the columns as it reads; see
+    :data:`NRT_BREAKS_COLUMNS`.
+    """
+    counts_df, breaks_df = _load_precomputed_nrt_raw(precomputed_nrt_dir)
+
+    if breaks_df is not None and not breaks_df.empty:
+        is_drained = drained_mask(breaks_df)
+        if not is_drained.all():
+            logger.info(f"Ignoring {(~is_drained).sum()} non-drained row(s) of {len(breaks_df)} in NRT breaks")
+            breaks_df = breaks_df[is_drained]
 
     return counts_df, breaks_df
 
@@ -1425,28 +1488,12 @@ def create_app(
         st.session_state.show_ts_popup = False
 
     # Load pre-computed NRT results (once per session)
-    if "precomputed_nrt_counts" not in st.session_state:
-        counts_loaded, breaks_loaded = _load_precomputed_nrt(precomputed_nrt_dir)
-        st.session_state.precomputed_nrt_counts = counts_loaded
-        st.session_state.precomputed_nrt_breaks = breaks_loaded
-        default_activate_historical = False
-    else:
-        default_activate_historical = False
-    precomputed_counts: pd.DataFrame | None = st.session_state.precomputed_nrt_counts
-    precomputed_breaks: pd.DataFrame | None = st.session_state.precomputed_nrt_breaks
-
-    # The breaks table carries a row per lake the month's run scored, not per
-    # lake that drained, so drop the rows that are not detections once, here,
-    # before anything downstream counts them, lists them, colors them or hovers
-    # them -- every consumer below reads "has a row this month" as "drained this
-    # month". Matches the filter build_pmtiles_nrt_monthly applies when baking a
-    # month's tiles, so the runtime path and the tileset path agree on what
-    # "drained" means. See drained_mask.
-    if precomputed_breaks is not None and not precomputed_breaks.empty:
-        is_drained = drained_mask(precomputed_breaks)
-        if not is_drained.all():
-            logger.info(f"Ignoring {(~is_drained).sum()} non-drained row(s) of {len(precomputed_breaks)} in NRT breaks")
-            precomputed_breaks = precomputed_breaks[is_drained]
+    precomputed_counts, precomputed_breaks = _load_precomputed_nrt(precomputed_nrt_dir)
+    st.session_state.precomputed_nrt_counts = precomputed_counts
+    st.session_state.precomputed_nrt_breaks = precomputed_breaks
+    default_activate_historical = False
+    # The breaks table carries a row per lake the month's run scored, not per lake
+    # that drained; `_load_precomputed_nrt` keeps only the detections, once.
 
     # Monthly drainage-status overlay (NRT mode): pick a month of the most
     # recent year in the pre-computed breaks and show that month's drained
